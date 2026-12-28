@@ -398,6 +398,40 @@ def update_status(record_id):
     return redirect(url_for("dashboard"))
 
 
+@app.route("/admin/delete/<int:record_id>", methods=["POST"])
+@admin_required
+def delete_registration(record_id):
+    # Fetch only the registration being deleted so its generated PDF can be cleaned up.
+    result = (supabase.table("registrations")
+              .select("id,full_name,event_name,certificate_path")
+              .eq("id", record_id).limit(1).execute())
+    if not result.data:
+        flash("Registration not found. It may already have been deleted.", "error")
+        return redirect(url_for("dashboard"))
+
+    reg = result.data[0]
+
+    # Delete the database row first. The certificate is no longer discoverable
+    # through Find Certificate or QR verification after this succeeds.
+    supabase.table("registrations").delete().eq("id", record_id).execute()
+
+    storage_warning = False
+    certificate_path = reg.get("certificate_path")
+    if certificate_path:
+        try:
+            supabase.storage.from_(BUCKET).remove([certificate_path])
+        except Exception as exc:
+            storage_warning = True
+            print(f"Could not remove certificate file {certificate_path}: {exc}")
+
+    if storage_warning:
+        flash("Registration deleted, but its stored PDF could not be removed. Please check Supabase Storage.", "warning")
+    else:
+        flash("Registration deleted. Any certificate email already sent cannot be recalled.", "success")
+
+    return redirect(url_for("dashboard"))
+
+
 @app.route("/admin/event", methods=["POST"])
 @admin_required
 def add_event():
@@ -643,4 +677,3 @@ def not_found(error):
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
-
