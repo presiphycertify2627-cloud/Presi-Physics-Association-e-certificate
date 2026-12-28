@@ -1,4 +1,4 @@
-import os, io, csv, uuid, secrets, tempfile, base64
+import os, io, csv, uuid, secrets, base64
 from datetime import datetime, timezone
 from functools import wraps
 
@@ -7,8 +7,7 @@ from werkzeug.utils import secure_filename
 from supabase import create_client
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
-from reportlab.lib.pagesizes import A4, landscape, portrait
-from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.lib.pagesizes import A4, landscape
 from PIL import Image
 import fitz
 import requests
@@ -37,6 +36,7 @@ if not ADMIN_PASSWORD:
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
+
 def admin_required(fn):
     @wraps(fn)
     def wrapped(*args, **kwargs):
@@ -45,102 +45,136 @@ def admin_required(fn):
         return fn(*args, **kwargs)
     return wrapped
 
-def clean(v):
-    return (v or "").strip()
+
+def clean(value):
+    return (value or "").strip()
+
+
+def request_host_base():
+    return request.url_root.rstrip("/")
+
 
 def registration_by_token(token):
-    res = supabase.table("registrations").select("*").eq("download_token", token).limit(1).execute()
-    return res.data[0] if res.data else None
+    result = supabase.table("registrations").select("*").eq("download_token", token).limit(1).execute()
+    return result.data[0] if result.data else None
+
 
 def get_template():
-    res = supabase.table("portal_settings").select("*").eq("id", 1).limit(1).execute()
-    return res.data[0] if res.data else None
+    result = supabase.table("portal_settings").select("*").eq("id", 1).limit(1).execute()
+    return result.data[0] if result.data else None
+
+
+def get_event(event_id):
+    result = supabase.table("events").select("*").eq("id", event_id).limit(1).execute()
+    return result.data[0] if result.data else None
+
 
 def storage_download(path):
     return supabase.storage.from_(BUCKET).download(path)
+
 
 def upload_bytes(path, data, content_type):
     return supabase.storage.from_(BUCKET).upload(
         path, data, {"content-type": content_type, "upsert": "true"}
     )
 
-def signed_file_url(path):
-    result = supabase.storage.from_(BUCKET).create_signed_url(path, 300)
-    return result.get("signedURL") or result.get("signedUrl")
 
-def text_position(settings, field):
-    # Positions are measured in points from the bottom-left of the page.
-    return settings.get("positions", {}).get(field, [420, 260])
+def text_position(settings, field, default):
+    return (settings.get("positions") or {}).get(field, default)
+
 
 def make_certificate(reg, settings):
     template_bytes = storage_download(settings["template_path"])
-    is_pdf = settings["template_type"] == "pdf"
+    is_pdf = settings.get("template_type") == "pdf"
+
     if is_pdf:
         source = fitz.open(stream=template_bytes, filetype="pdf")
         page = source[0]
         width, height = page.rect.width, page.rect.height
-        overlay_buf = io.BytesIO()
-        c = canvas.Canvas(overlay_buf, pagesize=(width, height))
-        draw_overlay(c, reg, settings, width, height)
-        c.save()
-        overlay = fitz.open(stream=overlay_buf.getvalue(), filetype="pdf")
+        overlay_buffer = io.BytesIO()
+        pdf = canvas.Canvas(overlay_buffer, pagesize=(width, height))
+        draw_overlay(pdf, reg, settings, width, height)
+        pdf.save()
+        overlay = fitz.open(stream=overlay_buffer.getvalue(), filetype="pdf")
         page.show_pdf_page(page.rect, overlay, 0)
         output = source.tobytes()
         source.close()
         overlay.close()
         return output
-    else:
-        img = Image.open(io.BytesIO(template_bytes)).convert("RGB")
-        width_px, height_px = img.size
-        # Use A4 landscape as the physical page; scale positions from pixel-based defaults.
-        page_size = landscape(A4)
-        width, height = page_size
-        bg = io.BytesIO()
-        img.save(bg, format="PNG")
-        bg.seek(0)
-        out = io.BytesIO()
-        c = canvas.Canvas(out, pagesize=page_size)
-        c.drawImage(ImageReader(bg), 0, 0, width=width, height=height)
-        draw_overlay(c, reg, settings, width, height)
-        c.save()
-        return out.getvalue()
 
-def draw_overlay(c, reg, settings, width, height):
+    image = Image.open(io.BytesIO(template_bytes)).convert("RGB")
+    pixel_width, pixel_height = image.size
+    # Preserve the uploaded image's proportions rather than stretching it.
+    page_width = 842.0
+    page_height = page_width * pixel_height / pixel_width
+    background = io.BytesIO()
+    image.save(background, format="PNG")
+    background.seek(0)
+
+    output = io.BytesIO()
+    pdf = canvas.Canvas(output, pagesize=(page_width, page_height))
+    pdf.drawImage(ImageReader(background), 0, 0, width=page_width, height=page_height)
+    draw_overlay(pdf, reg, settings, page_width, page_height)
+    pdf.save()
+    return output.getvalue()
+
+
+def draw_overlay(pdf, reg, settings, width, height):
     positions = settings.get("positions") or {}
-    defaults = {
-        "name": [width/2, height*0.53],
-        "college": [width/2, height*0.40],
-        "category": [width/2, height*0.32],
-        "event": [width/2, height*0.25],
-        "certificate_id": [width*0.83, height*0.10],
-    }
-    fields = [
-        ("name", reg.get("full_name", "")),
-        ("college", reg.get("college", "")),
-        ("category", reg.get("certificate_type", reg.get("category", ""))),
-        ("event", reg.get("event_name", "")),
-        ("certificate_id", reg.get("certificate_id", "")),
-    ]
-    c.setFillColorRGB(0.08, 0.08, 0.08)
-    for key, value in fields:
-        x, y = positions.get(key, defaults[key])
-        size = int(settings.get("font_sizes", {}).get(key, 18 if key == "name" else 11))
-        c.setFont("Helvetica-Bold" if key == "name" else "Helvetica", size)
-        c.drawCentredString(float(x), float(y), str(value)[:120])
-    verify_base = PUBLIC_BASE_URL or request_host_base()
-    verify_url = f"{verify_base}/verify/{reg['certificate_id']}"
-    qr = qrcode.QRCode(box_size=3, border=1)
-    qr.add_data(verify_url)
-    qr.make(fit=True)
-    qr_img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
-    qbuf = io.BytesIO()
-    qr_img.save(qbuf, format="PNG")
-    qbuf.seek(0)
-    qsize = int(settings.get("qr_size", 48))
-    c.drawImage(ImageReader(qbuf), width-qsize-24, 18, width=qsize, height=qsize)
+    font_sizes = settings.get("font_sizes") or {}
 
-def request_host_base():
-    return request.url_root.rstrip("/")
+    # Coordinates are points from the bottom-left of the page.
+    defaults = {
+        "title": [width * 0.20, height * 0.465],
+        "name": [width * 0.56, height * 0.465],
+        "designation": [width * 0.56, height * 0.395],
+        "college": [width * 0.48, height * 0.325],
+        "category": [width / 2, height * 0.32],
+        "event": [width / 2, height * 0.25],
+        "certificate_id": [width * 0.83, height * 0.10],
+    }
+
+    # Fields can be adjusted later through the admin position controls.
+    fields = [
+        ("title", reg.get("title") or ""),
+        ("name", reg.get("full_name") or ""),
+        ("designation", reg.get("designation") or ""),
+        ("college", reg.get("college") or ""),
+    ]
+
+    pdf.setFillColorRGB(0.08, 0.08, 0.08)
+    for key, value in fields:
+        if not value:
+            continue
+        x, y = positions.get(key, defaults[key])
+        default_size = 16 if key == "name" else 13
+        size = int(font_sizes.get(key, default_size))
+        font = "Helvetica-Bold" if key == "title" else ("Helvetica-Oblique" if key in ("name", "designation", "college") else "Helvetica")
+        pdf.setFont(font, size)
+        pdf.drawCentredString(float(x), float(y), str(value)[:150])
+
+    # QR code is unique to each event-specific certificate ID.
+    certificate_id = reg.get("certificate_id")
+    if certificate_id:
+        verify_base = PUBLIC_BASE_URL or request_host_base()
+        verify_url = f"{verify_base}/verify/{certificate_id}"
+        qr = qrcode.QRCode(box_size=3, border=1)
+        qr.add_data(verify_url)
+        qr.make(fit=True)
+        qr_image = qr.make_image(fill_color="black", back_color="white").convert("RGB")
+        qr_buffer = io.BytesIO()
+        qr_image.save(qr_buffer, format="PNG")
+        qr_buffer.seek(0)
+        qr_size = int(settings.get("qr_size", 48))
+        pdf.drawImage(ImageReader(qr_buffer), width - qr_size - 24, 18,
+                      width=qr_size, height=qr_size)
+
+
+def active_options(table_name, column_name):
+    result = (supabase.table(table_name).select("*")
+              .eq("active", True).order(column_name).execute())
+    return result.data or []
+
 
 @app.route("/")
 def index():
@@ -149,24 +183,68 @@ def index():
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
+    colleges = active_options("colleges", "college_name")
+    designations = active_options("designations", "designation_name")
+    events = active_options("events", "event_name")
+
     if request.method == "POST":
-        data = {
-            "full_name": clean(request.form.get("full_name")),
-            "email": clean(request.form.get("email")).lower(),
-            "college": clean(request.form.get("college")),
-            "category": clean(request.form.get("category")) or "Participant",
-            "certificate_type": clean(request.form.get("certificate_type")) or "Participation",
-            "event_name": clean(request.form.get("event_name")) or "Event",
-            "status": "PENDING",
-            "download_token": secrets.token_urlsafe(24),
-        }
-        if not data["full_name"] or not data["email"]:
-            flash("Name and email are required.", "error")
-        else:
-            supabase.table("registrations").insert(data).execute()
-            flash("Registration submitted. Your certificate will be available after admin approval and generation.", "success")
+        full_name = clean(request.form.get("full_name"))
+        email = clean(request.form.get("email")).lower()
+        college = clean(request.form.get("college"))
+        designation = clean(request.form.get("designation"))
+        title = clean(request.form.get("title"))
+        category = clean(request.form.get("category")) or "Participant"
+        certificate_type = clean(request.form.get("certificate_type")) or "Participation"
+        selected_ids = request.form.getlist("event_ids")
+
+        if not full_name or not email or not selected_ids:
+            flash("Name, email and at least one event are required.", "error")
+            return render_template("register.html", colleges=colleges,
+                                   designations=designations, events=events)
+
+        # Validate dropdown values against active admin-managed records.
+        valid_colleges = {str(x["college_name"]) for x in colleges}
+        valid_designations = {str(x["designation_name"]) for x in designations}
+        valid_events = {str(x["id"]): x for x in events}
+
+        if college not in valid_colleges:
+            flash("Please select a valid college from the list.", "error")
+            return render_template("register.html", colleges=colleges,
+                                   designations=designations, events=events)
+        if designation and designation not in valid_designations:
+            flash("Please select a valid designation/class.", "error")
+            return render_template("register.html", colleges=colleges,
+                                   designations=designations, events=events)
+
+        added = 0
+        for event_id in dict.fromkeys(selected_ids):
+            event = valid_events.get(str(event_id))
+            if not event:
+                continue
+            row = {
+                "full_name": full_name,
+                "email": email,
+                "title": title,
+                "college": college,
+                "designation": designation,
+                "category": category,
+                "certificate_type": certificate_type,
+                "event_id": event["id"],
+                "event_name": event["event_name"],
+                "status": "PENDING",
+                "download_token": secrets.token_urlsafe(24),
+            }
+            supabase.table("registrations").insert(row).execute()
+            added += 1
+
+        if added:
+            flash(f"Registration submitted for {added} event(s). Each event will receive a separate certificate after approval.", "success")
             return redirect(url_for("find_certificate"))
-    return render_template("register.html")
+        flash("Select at least one valid event.", "error")
+
+    return render_template("register.html", colleges=colleges,
+                           designations=designations, events=events)
+
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -177,10 +255,12 @@ def login():
         flash("Invalid username or password.", "error")
     return render_template("login.html")
 
+
 @app.route("/logout")
 def logout():
     session.clear()
     return redirect(url_for("index"))
+
 
 @app.route("/admin")
 @admin_required
@@ -194,57 +274,81 @@ def dashboard():
         "generated": sum(bool(r.get("certificate_path")) for r in rows),
         "sent": sum(r.get("email_status") == "SENT" for r in rows),
     }
-    return render_template("admin.html", rows=rows, counts=counts, settings=get_template())
+    return render_template(
+        "admin.html", rows=rows, counts=counts, settings=get_template(),
+        events=active_options("events", "event_name"),
+        colleges=active_options("colleges", "college_name"),
+        designations=active_options("designations", "designation_name")
+    )
+
 
 @app.route("/admin/add", methods=["POST"])
 @admin_required
 def add_registration():
+    event_id = clean(request.form.get("event_id"))
+    event = get_event(event_id) if event_id.isdigit() else None
     data = {
         "full_name": clean(request.form.get("full_name")),
         "email": clean(request.form.get("email")).lower(),
+        "title": clean(request.form.get("title")),
         "college": clean(request.form.get("college")),
-        "category": clean(request.form.get("category")),
-        "certificate_type": clean(request.form.get("certificate_type")) or clean(request.form.get("category")),
-        "event_name": clean(request.form.get("event_name")),
+        "designation": clean(request.form.get("designation")),
+        "category": clean(request.form.get("category")) or "Participant",
+        "certificate_type": clean(request.form.get("certificate_type")) or "Participation",
+        "event_id": event["id"] if event else None,
+        "event_name": event["event_name"] if event else clean(request.form.get("event_name")),
         "status": "PENDING",
         "download_token": secrets.token_urlsafe(24),
     }
-    if not data["full_name"] or not data["email"]:
-        flash("Name and email are required.", "error")
+    if not data["full_name"] or not data["email"] or not data["event_name"]:
+        flash("Name, email and event are required.", "error")
     else:
         supabase.table("registrations").insert(data).execute()
         flash("Registration added.", "success")
     return redirect(url_for("dashboard"))
 
+
 @app.route("/admin/import", methods=["POST"])
 @admin_required
 def import_csv():
-    f = request.files.get("csv_file")
-    if not f or not f.filename.lower().endswith(".csv"):
+    uploaded = request.files.get("csv_file")
+    if not uploaded or not uploaded.filename.lower().endswith(".csv"):
         flash("Choose a CSV file.", "error")
         return redirect(url_for("dashboard"))
-    stream = io.StringIO(f.stream.read().decode("utf-8-sig"))
-    reader = csv.DictReader(stream)
+
+    reader = csv.DictReader(io.StringIO(uploaded.stream.read().decode("utf-8-sig")))
+    events = active_options("events", "event_name")
+    event_map = {e["event_name"].strip().lower(): e for e in events}
     added = 0
+
     for row in reader:
         name = clean(row.get("full_name") or row.get("name"))
         email = clean(row.get("email")).lower()
-        if not name or not email:
+        event_name = clean(row.get("event_name"))
+        if not name or not email or not event_name:
+            continue
+        event = event_map.get(event_name.lower())
+        if not event:
             continue
         item = {
             "full_name": name,
             "email": email,
+            "title": clean(row.get("title")),
             "college": clean(row.get("college")),
+            "designation": clean(row.get("designation")),
             "category": clean(row.get("category")) or "Participant",
-            "certificate_type": clean(row.get("certificate_type")) or clean(row.get("category")) or "Participation",
-            "event_name": clean(row.get("event_name")) or "Event",
+            "certificate_type": clean(row.get("certificate_type")) or "Participation",
+            "event_id": event["id"],
+            "event_name": event["event_name"],
             "status": "PENDING",
             "download_token": secrets.token_urlsafe(24),
         }
         supabase.table("registrations").insert(item).execute()
         added += 1
-    flash(f"Imported {added} registrations. Review and approve them before generating certificates.", "success")
+
+    flash(f"Imported {added} event-specific registrations. Event names must match an active event.", "success")
     return redirect(url_for("dashboard"))
+
 
 @app.route("/admin/status/<int:record_id>", methods=["POST"])
 @admin_required
@@ -256,81 +360,143 @@ def update_status(record_id):
     flash("Status updated.", "success")
     return redirect(url_for("dashboard"))
 
-@app.route("/admin/template", methods=["POST"])
+
+@app.route("/admin/event", methods=["POST"])
 @admin_required
-def upload_template():
-    f = request.files.get("template")
-    if not f or not f.filename:
-        flash("Select a PDF, PNG or JPG certificate background.", "error")
-        return redirect(url_for("dashboard"))
-    filename = secure_filename(f.filename)
-    ext = filename.rsplit(".", 1)[-1].lower()
-    if ext not in ("pdf", "png", "jpg", "jpeg"):
-        flash("Only PDF, PNG and JPG templates are supported.", "error")
-        return redirect(url_for("dashboard"))
-    data = f.read()
-    path = f"templates/{uuid.uuid4().hex}_{filename}"
-    ctype = "application/pdf" if ext == "pdf" else ("image/png" if ext == "png" else "image/jpeg")
-    upload_bytes(path, data, ctype)
-    old = get_template()
-    settings = {
-        "id": 1,
-        "template_path": path,
-        "template_type": "pdf" if ext == "pdf" else "image",
-        "positions": (old or {}).get("positions") or {},
-        "font_sizes": (old or {}).get("font_sizes") or {},
-        "qr_size": 48,
-    }
-    supabase.table("portal_settings").upsert(settings).execute()
-    flash("Certificate template uploaded. Default text positions are active; adjust them in settings if needed.", "success")
+def add_event():
+    name = clean(request.form.get("event_name"))
+    if not name:
+        flash("Enter an event name.", "error")
+    else:
+        try:
+            supabase.table("events").insert({"event_name": name, "active": True}).execute()
+            flash("Event added. Upload its template next.", "success")
+        except Exception as exc:
+            flash(f"Could not add event: {exc}", "error")
     return redirect(url_for("dashboard"))
 
-@app.route("/admin/positions", methods=["POST"])
+
+@app.route("/admin/event/<int:event_id>/template", methods=["POST"])
 @admin_required
-def save_positions():
-    settings = get_template()
-    if not settings:
-        flash("Upload a certificate template first.", "error")
+def upload_event_template(event_id):
+    event = get_event(event_id)
+    uploaded = request.files.get("template")
+    if not event or not uploaded or not uploaded.filename:
+        flash("Select an event and a certificate template.", "error")
         return redirect(url_for("dashboard"))
-    positions = {}
-    for field in ("name", "college", "category", "event", "certificate_id"):
-        try:
-            positions[field] = [float(request.form.get(field+"_x")), float(request.form.get(field+"_y"))]
-        except (TypeError, ValueError):
-            positions[field] = text_position(settings, field)
-    settings["positions"] = positions
-    supabase.table("portal_settings").upsert(settings).execute()
-    flash("Text positions saved.", "success")
+
+    filename = secure_filename(uploaded.filename)
+    extension = filename.rsplit(".", 1)[-1].lower()
+    if extension not in ("pdf", "png", "jpg", "jpeg"):
+        flash("Only PDF, PNG and JPG templates are supported.", "error")
+        return redirect(url_for("dashboard"))
+
+    path = f"templates/events/{event_id}/{uuid.uuid4().hex}_{filename}"
+    content_type = "application/pdf" if extension == "pdf" else ("image/png" if extension == "png" else "image/jpeg")
+    upload_bytes(path, uploaded.read(), content_type)
+    supabase.table("events").update({
+        "template_path": path,
+        "template_type": "pdf" if extension == "pdf" else "image"
+    }).eq("id", event_id).execute()
+    flash(f"Template saved for {event['event_name']}. Existing generated certificates are unchanged.", "success")
     return redirect(url_for("dashboard"))
+
+
+@app.route("/admin/college", methods=["POST"])
+@admin_required
+def add_college():
+    name = clean(request.form.get("college_name"))
+    if not name:
+        flash("Enter a college name.", "error")
+    else:
+        try:
+            supabase.table("colleges").insert({"college_name": name, "active": True}).execute()
+            flash("College added to the registration list.", "success")
+        except Exception as exc:
+            flash(f"Could not add college: {exc}", "error")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/admin/designation", methods=["POST"])
+@admin_required
+def add_designation():
+    name = clean(request.form.get("designation_name"))
+    if not name:
+        flash("Enter a designation or class.", "error")
+    else:
+        try:
+            supabase.table("designations").insert({"designation_name": name, "active": True}).execute()
+            flash("Designation/class added.", "success")
+        except Exception as exc:
+            flash(f"Could not add designation/class: {exc}", "error")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/admin/option/<table_name>/<int:item_id>/toggle", methods=["POST"])
+@admin_required
+def toggle_option(table_name, item_id):
+    config = {
+        "events": ("events", "event_name"),
+        "colleges": ("colleges", "college_name"),
+        "designations": ("designations", "designation_name"),
+    }
+    if table_name not in config:
+        abort(404)
+    table, _ = config[table_name]
+    item = supabase.table(table).select("active").eq("id", item_id).limit(1).execute().data
+    if item:
+        supabase.table(table).update({"active": not bool(item[0].get("active"))}).eq("id", item_id).execute()
+        flash("Option status updated. Existing registrations and certificates are retained.", "success")
+    return redirect(url_for("dashboard"))
+
 
 @app.route("/admin/generate", methods=["POST"])
 @admin_required
 def generate_all():
-    settings = get_template()
-    if not settings:
-        flash("Upload your certificate template first.", "error")
-        return redirect(url_for("dashboard"))
-    rows = supabase.table("registrations").select("*").eq("status", "APPROVED").is_("certificate_path", "null").execute().data or []
-    made, failed = 0, 0
+    rows = (supabase.table("registrations").select("*")
+            .eq("status", "APPROVED").is_("certificate_path", "null")
+            .order("id").execute().data or [])
+    made, failed, no_template = 0, 0, 0
+
     for reg in rows:
         try:
-            if not reg.get("certificate_id"):
-                reg["certificate_id"] = "CERT-" + uuid.uuid4().hex[:10].upper()
+            settings = None
+            if reg.get("event_id"):
+                event = get_event(reg["event_id"])
+                if event and event.get("template_path"):
+                    settings = {
+                        "template_path": event["template_path"],
+                        "template_type": event["template_type"],
+                        "positions": {},
+                        "font_sizes": {},
+                        "qr_size": 48,
+                    }
+            # Backward compatibility for registrations created before event templates.
+            if not settings:
+                settings = get_template()
+            if not settings or not settings.get("template_path"):
+                no_template += 1
+                continue
+
+            certificate_id = reg.get("certificate_id") or ("CERT-" + uuid.uuid4().hex[:10].upper())
+            reg["certificate_id"] = certificate_id
             pdf_data = make_certificate(reg, settings)
-            path = f"certificates/{reg['certificate_id']}.pdf"
+            path = f"certificates/{certificate_id}.pdf"
             upload_bytes(path, pdf_data, "application/pdf")
             supabase.table("registrations").update({
-                "certificate_id": reg["certificate_id"],
+                "certificate_id": certificate_id,
                 "certificate_path": path,
                 "generated_at": datetime.now(timezone.utc).isoformat(),
-                "email_status": "NOT_SENT"
+                "email_status": "NOT_SENT",
             }).eq("id", reg["id"]).execute()
             made += 1
-        except Exception as e:
+        except Exception as exc:
             failed += 1
-            print(f"Certificate generation failed for row {reg.get('id')}: {e}")
-    flash(f"Generated {made} certificates. Failed: {failed}.", "success" if not failed else "error")
+            print(f"Certificate generation failed for registration {reg.get('id')}: {exc}")
+
+    flash(f"Generated {made} certificates. Failed: {failed}. Waiting for event template: {no_template}.", "success" if not failed else "error")
     return redirect(url_for("dashboard"))
+
 
 @app.route("/admin/send-links", methods=["POST"])
 @admin_required
@@ -338,14 +504,17 @@ def send_links():
     if not BREVO_API_KEY or not BREVO_SENDER_EMAIL:
         flash("Configure BREVO_API_KEY and BREVO_SENDER_EMAIL in Render Environment first.", "error")
         return redirect(url_for("dashboard"))
+
     rows = (supabase.table("registrations").select("*")
             .eq("status", "APPROVED").not_.is_("certificate_path", "null")
-            .neq("email_status", "SENT").order("id").limit(BREVO_DAILY_BATCH_LIMIT).execute().data or [])
+            .neq("email_status", "SENT").order("id")
+            .limit(BREVO_DAILY_BATCH_LIMIT).execute().data or [])
     sent, failed = 0, 0
+
     for reg in rows:
         try:
             pdf_data = storage_download(reg["certificate_path"])
-            attachment_name = f"{reg.get('certificate_id') or 'certificate'}.pdf"
+            attachment_name = f"{reg.get('event_name') or 'event'}_{reg.get('certificate_id') or 'certificate'}.pdf"
             payload = {
                 "sender": {"name": BREVO_SENDER_NAME, "email": BREVO_SENDER_EMAIL},
                 "to": [{"email": reg["email"], "name": reg.get("full_name") or "Participant"}],
@@ -353,11 +522,10 @@ def send_links():
                 "htmlContent": (
                     f"<p>Dear {reg.get('full_name') or 'Participant'},</p>"
                     f"<p>Thank you for participating in {reg.get('event_name') or 'our event'}.</p>"
-                    f"<p>Your certificate is attached to this email. You can also retrieve it from "
-                    f"<a href=\"{PUBLIC_BASE_URL}/find\">the certificate portal</a>.</p>"
+                    "<p>Your certificate for this event is attached as a separate PDF.</p>"
                     f"<p>Certificate ID: <strong>{reg.get('certificate_id') or ''}</strong></p>"
                 ),
-                "attachment": [{"name": attachment_name, "content": base64.b64encode(pdf_data).decode("ascii")}]
+                "attachment": [{"name": attachment_name, "content": base64.b64encode(pdf_data).decode("ascii")}],
             }
             if BREVO_REPLY_TO:
                 payload["replyTo"] = {"email": BREVO_REPLY_TO}
@@ -375,20 +543,27 @@ def send_links():
         except Exception as exc:
             failed += 1
             print(f"Email failed for registration {reg.get('id')}: {exc}")
-    remaining = max(0, len(rows))
-    flash(f"Brevo email batch finished. Sent: {sent}; failed: {failed}. This run processes up to {BREVO_DAILY_BATCH_LIMIT} unsent certificates. Check Brevo quota before running another batch.", "success" if failed == 0 else "error")
+
+    flash(f"Email batch finished. Sent: {sent}; failed: {failed}. Maximum {BREVO_DAILY_BATCH_LIMIT} certificates processed in this run.", "success" if failed == 0 else "error")
     return redirect(url_for("dashboard"))
+
 
 @app.route("/admin/export")
 @admin_required
 def export_csv():
-    rows = supabase.table("registrations").select("*").execute().data or []
+    rows = supabase.table("registrations").select("*").order("id").execute().data or []
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["full_name","email","college","category","event_name","status","certificate_id","certificate_path","email_status"])
-    for r in rows:
-        writer.writerow([r.get(k,"") for k in ["full_name","email","college","category","event_name","status","certificate_id","certificate_path","email_status"]])
-    return send_file(io.BytesIO(output.getvalue().encode("utf-8-sig")), mimetype="text/csv", as_attachment=True, download_name="certificate_registrations.csv")
+    columns = ["full_name", "title", "email", "college", "designation", "category",
+               "certificate_type", "event_name", "status", "certificate_id",
+               "certificate_path", "email_status"]
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow([row.get(column, "") for column in columns])
+    return send_file(io.BytesIO(output.getvalue().encode("utf-8-sig")),
+                     mimetype="text/csv", as_attachment=True,
+                     download_name="certificate_registrations.csv")
+
 
 @app.route("/download/<token>")
 def download(token):
@@ -397,33 +572,37 @@ def download(token):
         abort(404)
     data = storage_download(reg["certificate_path"])
     return send_file(io.BytesIO(data), mimetype="application/pdf", as_attachment=True,
-                     download_name=f"{reg.get('certificate_id','certificate')}.pdf")
+                     download_name=f"{reg.get('event_name', 'event')}_{reg.get('certificate_id', 'certificate')}.pdf")
+
 
 @app.route("/verify/<certificate_id>")
 def verify(certificate_id):
-    res = supabase.table("registrations").select("full_name,college,category,event_name,certificate_id,status").eq("certificate_id", certificate_id).limit(1).execute()
-    reg = res.data[0] if res.data else None
+    result = (supabase.table("registrations")
+              .select("full_name,title,college,designation,category,event_name,certificate_id,status")
+              .eq("certificate_id", certificate_id).limit(1).execute())
+    reg = result.data[0] if result.data else None
     valid = bool(reg and reg.get("status") == "APPROVED")
     return render_template("verify.html", reg=reg, valid=valid)
 
+
 @app.route("/find", methods=["GET", "POST"])
 def find_certificate():
-    result = None
+    results = []
     if request.method == "POST":
         email = clean(request.form.get("email")).lower()
-        cert_id = clean(request.form.get("certificate_id"))
-        query = supabase.table("registrations").select("full_name,email,status,certificate_id,download_token,certificate_path").eq("email", email)
-        if cert_id:
-            query = query.eq("certificate_id", cert_id)
-        rows = query.execute().data or []
-        result = next((r for r in rows if r.get("status") == "APPROVED" and r.get("certificate_path")), None)
-        if not result:
-            flash("No approved certificate found for those details.", "error")
-    return render_template("find.html", result=result)
+        rows = (supabase.table("registrations")
+                .select("full_name,email,status,event_name,certificate_id,download_token,certificate_path")
+                .eq("email", email).order("id").execute().data or [])
+        results = [row for row in rows if row.get("status") == "APPROVED" and row.get("certificate_path")]
+        if not results:
+            flash("No approved certificates found for that email address.", "error")
+    return render_template("find.html", results=results)
+
 
 @app.errorhandler(404)
-def not_found(e):
+def not_found(error):
     return render_template("404.html"), 404
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
