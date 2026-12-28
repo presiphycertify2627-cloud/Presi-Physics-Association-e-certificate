@@ -1,24 +1,231 @@
-{% extends "base.html" %}{% block content %}
-<div class="topline"><div><p class="eyebrow">ADMINISTRATION</p><h1>Dashboard</h1></div><a href="/logout">Log out</a></div>
+{% extends "base.html" %}
+{% block content %}
+
+<div class="topline">
+  <div>
+    <p class="eyebrow">ADMINISTRATION</p>
+    <h1>Certificate Dashboard</h1>
+  </div>
+  <a href="/logout">Log out</a>
+</div>
+
 <div class="stats">
-{% for label,value in [('Total',counts.total),('Pending',counts.pending),('Approved',counts.approved),('Rejected',counts.rejected),('Generated',counts.generated),('Email status: sent',counts.sent)] %}
-<div class="stat"><span>{{label}}</span><strong>{{value}}</strong></div>{% endfor %}
+  {% for label, value in [
+    ('Total registrations', counts.total),
+    ('Pending', counts.pending),
+    ('Approved', counts.approved),
+    ('Rejected', counts.rejected),
+    ('Generated', counts.generated),
+    ('Emails sent', counts.sent)
+  ] %}
+    <div class="stat"><span>{{ label }}</span><strong>{{ value }}</strong></div>
+  {% endfor %}
 </div>
+
 <div class="grid2">
-<section class="panel"><h2>Import registrations (CSV)</h2><p class="muted">Required headers: full_name,email. Optional: college,category,certificate_type,event_name.</p><form method="post" action="/admin/import" enctype="multipart/form-data"><input type="file" name="csv_file" accept=".csv" required><button>Import CSV</button></form></section>
-<section class="panel"><h2>Add registration</h2><form method="post" action="/admin/add" class="formgrid">
-<label>Full name<input name="full_name" required></label><label>Email<input name="email" type="email" required></label>
-<label>College<input name="college"></label><label>Category<input name="category" placeholder="Participant / Volunteer"></label>
-<label>Certificate wording<input name="certificate_type" placeholder="Participation / Appreciation"></label><label>Event<input name="event_name"></label><button class="span2">Add as pending</button></form></section>
+  <section class="panel">
+    <h2>Add an event</h2>
+    <p class="muted">Create an event first, then upload its own certificate template below.</p>
+    <form method="post" action="/admin/event">
+      <label>Event name
+        <input name="event_name" required maxlength="180" placeholder="e.g. Physics Quiz">
+      </label>
+      <button type="submit">Add event</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Add a college</h2>
+    <form method="post" action="/admin/college">
+      <label>College / Institution name
+        <input name="college_name" required maxlength="180" placeholder="Enter full college name">
+      </label>
+      <button type="submit">Add college</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Add designation / class</h2>
+    <form method="post" action="/admin/designation">
+      <label>Designation / Class
+        <input name="designation_name" required maxlength="120" placeholder="e.g. M.Sc. Physics - I Year">
+      </label>
+      <button type="submit">Add designation</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Add a registration manually</h2>
+    <form method="post" action="/admin/add" class="formgrid">
+      <label>Title
+        <select name="title">
+          <option value="">Select</option>
+          <option>Mr.</option><option>Mrs.</option><option>Ms.</option><option>Dr.</option>
+        </select>
+      </label>
+      <label>Full name<input name="full_name" required maxlength="120"></label>
+      <label>Email<input name="email" type="email" required></label>
+      <label>College
+        <select name="college">
+          <option value="">Select college</option>
+          {% for c in colleges %}<option value="{{ c.college_name }}">{{ c.college_name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Designation / Class
+        <select name="designation">
+          <option value="">Select designation / class</option>
+          {% for d in designations %}<option value="{{ d.designation_name }}">{{ d.designation_name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Category
+        <select name="category">
+          <option>Participant</option><option>Coordinator</option><option>Volunteer</option>
+          <option>Organising Committee</option><option>Winner</option>
+        </select>
+      </label>
+      <label>Certificate wording
+        <select name="certificate_type">
+          <option>Participation</option><option>Appreciation</option><option>Achievement</option>
+        </select>
+      </label>
+      <label>Event
+        <select name="event_id" required>
+          <option value="">Select event</option>
+          {% for e in events %}<option value="{{ e.id }}">{{ e.event_name }}</option>{% endfor %}
+        </select>
+      </label>
+      <button class="span2" type="submit">Add as pending</button>
+    </form>
+  </section>
 </div>
-<section class="panel"><h2>Certificate template</h2><p class="muted">Upload your designed certificate background (PDF, PNG or JPG). Text positions may need adjustment for your specific design.</p>
-<form method="post" action="/admin/template" enctype="multipart/form-data"><input type="file" name="template" accept=".pdf,.png,.jpg,.jpeg" required><button>Upload template</button></form>
-{% if settings %}<p class="success-text">Template configured: {{settings.template_type}}</p>{% endif %}</section>
-<section class="panel action-panel"><div><h2>Generate certificates</h2><p class="muted">Generates PDFs for all approved registrations that do not already have a certificate.</p></div><form method="post" action="/admin/generate" onsubmit="return confirm('Generate certificates for all approved registrations without a PDF?')"><button>Generate all approved certificates</button></form></section>
-<section class="panel action-panel"><div><h2>Email certificates with Brevo</h2><p class="muted">Sends individually attached PDFs to approved participants whose email status is not SENT. Brevo Free currently allows up to 300 emails per day; remaining recipients can retrieve certificates through the portal or be emailed on a later day.</p></div><form method="post" action="/admin/send-links" onsubmit="return confirm('Send certificate PDFs to up to 300 approved recipients?')"><button>Send unsent certificates via Brevo</button></form></section>
-<section class="panel"><div class="topline"><h2>Registrations</h2><a href="/admin/export">Export CSV</a></div>
-<div class="tablewrap"><table><thead><tr><th>Name / email</th><th>Category</th><th>Status</th><th>Certificate</th><th>Action</th></tr></thead><tbody>
-{% for r in rows %}<tr><td><strong>{{r.full_name}}</strong><br><small>{{r.email}}</small></td><td>{{r.category}}</td><td><span class="pill {{r.status|lower}}">{{r.status}}</span></td><td>{% if r.certificate_path %}<span class="pill approved">Generated</span><br><small>{{r.certificate_id}}</small>{% else %}<span class="muted">Not generated</span>{% endif %}</td><td><form method="post" action="/admin/status/{{r.id}}" class="inline"><select name="status"><option {% if r.status=='PENDING' %}selected{% endif %}>PENDING</option><option {% if r.status=='APPROVED' %}selected{% endif %}>APPROVED</option><option {% if r.status=='REJECTED' %}selected{% endif %}>REJECTED</option></select><button class="small">Save</button></form></td></tr>
-{% else %}<tr><td colspan="5">No registrations yet.</td></tr>{% endfor %}
-</tbody></table></div></section>
+
+<section class="panel">
+  <h2>Event certificate templates</h2>
+  <p class="muted">Each event has its own template. Replacing a template affects future certificate generation only; already generated PDFs remain unchanged.</p>
+  {% for e in events %}
+    <div class="panel">
+      <div class="topline">
+        <div>
+          <strong>{{ e.event_name }}</strong>
+          {% if e.template_path %}
+            <span class="pill approved">Template uploaded</span>
+          {% else %}
+            <span class="pill pending">Template required</span>
+          {% endif %}
+        </div>
+        <form method="post" action="/admin/option/events/{{ e.id }}/toggle">
+          <button class="small" type="submit">{{ 'Deactivate' if e.active else 'Activate' }}</button>
+        </form>
+      </div>
+      <form method="post" action="/admin/event/{{ e.id }}/template" enctype="multipart/form-data">
+        <label>Upload / replace template for {{ e.event_name }}
+          <input type="file" name="template" accept=".pdf,.png,.jpg,.jpeg" required>
+        </label>
+        <button type="submit">Save event template</button>
+      </form>
+    </div>
+  {% else %}
+    <p class="muted">No events added yet. Add an event above.</p>
+  {% endfor %}
+</section>
+
+<div class="grid2">
+  <section class="panel">
+    <h2>College dropdown options</h2>
+    {% for c in colleges %}
+      <div class="topline">
+        <span>{{ c.college_name }}</span>
+        <form method="post" action="/admin/option/colleges/{{ c.id }}/toggle">
+          <button class="small" type="submit">{{ 'Deactivate' if c.active else 'Activate' }}</button>
+        </form>
+      </div>
+    {% else %}<p class="muted">No colleges added.</p>{% endfor %}
+  </section>
+
+  <section class="panel">
+    <h2>Designation / class dropdown options</h2>
+    {% for d in designations %}
+      <div class="topline">
+        <span>{{ d.designation_name }}</span>
+        <form method="post" action="/admin/option/designations/{{ d.id }}/toggle">
+          <button class="small" type="submit">{{ 'Deactivate' if d.active else 'Activate' }}</button>
+        </form>
+      </div>
+    {% else %}<p class="muted">No designations added.</p>{% endfor %}
+  </section>
+</div>
+
+<section class="panel">
+  <h2>Import registrations (CSV)</h2>
+  <p class="muted">Required columns: full_name, email, event_name. Optional: title, college, designation, category, certificate_type. Event names must match an event in the event list.</p>
+  <form method="post" action="/admin/import" enctype="multipart/form-data">
+    <input type="file" name="csv_file" accept=".csv" required>
+    <button type="submit">Import CSV</button>
+  </form>
+  <p><a href="/admin/export">Export all registrations as CSV</a></p>
+</section>
+
+<section class="panel action-panel">
+  <div>
+    <h2>Generate certificates</h2>
+    <p class="muted">Generates an individual PDF with a unique certificate ID and QR code for every approved event registration that does not already have a certificate.</p>
+  </div>
+  <form method="post" action="/admin/generate" onsubmit="return confirm('Generate all approved certificates that are not yet generated?')">
+    <button type="submit">Generate approved certificates</button>
+  </form>
+</section>
+
+<section class="panel action-panel">
+  <div>
+    <h2>Email certificates</h2>
+    <p class="muted">Each event certificate is sent as a separate email with only that event's PDF attached. Up to 300 certificates are processed per run.</p>
+  </div>
+  <form method="post" action="/admin/send-links" onsubmit="return confirm('Send separate event certificate emails to eligible recipients?')">
+    <button type="submit">Send unsent certificates</button>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="topline">
+    <h2>Registrations</h2>
+    <a href="/admin/export">Export CSV</a>
+  </div>
+  <div class="tablewrap">
+    <table>
+      <thead>
+        <tr><th>Name / email</th><th>Event</th><th>College</th><th>Category</th><th>Status</th><th>Certificate</th><th>Action</th></tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+          <tr>
+            <td><strong>{{ r.title or '' }} {{ r.full_name }}</strong><br><small>{{ r.email }}</small></td>
+            <td>{{ r.event_name or '—' }}</td>
+            <td>{{ r.college or '—' }}</td>
+            <td>{{ r.category or '—' }}</td>
+            <td><span class="pill {{ r.status|lower }}">{{ r.status }}</span></td>
+            <td>
+              {% if r.certificate_path %}
+                <span class="pill approved">Generated</span><br><small>{{ r.certificate_id }}</small>
+              {% else %}<span class="muted">Not generated</span>{% endif %}
+              {% if r.email_status == 'SENT' %}<br><small>Email sent</small>{% endif %}
+            </td>
+            <td>
+              <form method="post" action="/admin/status/{{ r.id }}" class="inline">
+                <select name="status">
+                  <option value="PENDING" {% if r.status == 'PENDING' %}selected{% endif %}>PENDING</option>
+                  <option value="APPROVED" {% if r.status == 'APPROVED' %}selected{% endif %}>APPROVED</option>
+                  <option value="REJECTED" {% if r.status == 'REJECTED' %}selected{% endif %}>REJECTED</option>
+                </select>
+                <button class="small" type="submit">Save</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7">No registrations yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
 {% endblock %}
