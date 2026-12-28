@@ -172,15 +172,16 @@ def draw_overlay(pdf, reg, settings, width, height):
         designation_width = pdfmetrics.stringWidth(designation_text, designation_font, designation_size)
     cursor_x = 466 - (name_width + designation_width) / 2
     pdf.setFont(name_font, name_size)
-    pdf.drawString(cursor_x, 268, name[:120])
+    pdf.drawString(cursor_x, 276, name[:120])
     pdf.setFont(designation_font, designation_size)
-    pdf.drawString(cursor_x + name_width, 268, designation_text[:80])
+    pdf.drawString(cursor_x + name_width, 276, designation_text[:80])
 
     # College is centered on the second writing line.
     college = clean(reg.get("college"))
     college_font = "Times-Italic"
     college_size = _fit_font_size(college, college_font, 26, 475, 14)
     pdf.setFont(college_font, college_size)
+    pdf.drawString(128, 239, "of")
     pdf.drawCentredString(397, 232, college[:180])
 
     # Unique QR verification code in the lower-right corner.
@@ -201,7 +202,8 @@ def draw_overlay(pdf, reg, settings, width, height):
         qr_image.save(qr_buffer, format="PNG")
         qr_buffer.seek(0)
         qr_size = 47
-        pdf.drawImage(ImageReader(qr_buffer), width - qr_size - 13, 11,
+        # Keep the QR code fully inside the lower-right golden frame.
+        pdf.drawImage(ImageReader(qr_buffer), width - qr_size - 35, 25,
                       width=qr_size, height=qr_size, mask="auto")
 
 
