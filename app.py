@@ -6,6 +6,7 @@ from flask import Flask, render_template, request, redirect, url_for, flash, ses
 from werkzeug.utils import secure_filename
 from supabase import create_client
 from reportlab.pdfgen import canvas
+from reportlab.pdfbase import pdfmetrics
 from reportlab.lib.utils import ImageReader
 from reportlab.lib.pagesizes import A4, landscape
 from PIL import Image
@@ -84,90 +85,124 @@ def text_position(settings, field, default):
 
 
 def make_certificate(reg, settings):
+    """Create a one-page A4 landscape certificate using the approved layout."""
     template_bytes = storage_download(settings["template_path"])
-    is_pdf = settings.get("template_type") == "pdf"
+    page_width, page_height = landscape(A4)
 
-    if is_pdf:
+    if settings.get("template_type") == "pdf":
         source = fitz.open(stream=template_bytes, filetype="pdf")
-        page = source[0]
-        width, height = page.rect.width, page.rect.height
+        output_doc = fitz.open()
+        page = output_doc.new_page(width=page_width, height=page_height)
+        page.show_pdf_page(page.rect, source, 0, keep_proportion=False)
+        source.close()
+        background_pdf = output_doc.tobytes()
+        output_doc.close()
+        base = fitz.open(stream=background_pdf, filetype="pdf")
         overlay_buffer = io.BytesIO()
-        pdf = canvas.Canvas(overlay_buffer, pagesize=(width, height))
-        draw_overlay(pdf, reg, settings, width, height)
+        pdf = canvas.Canvas(overlay_buffer, pagesize=(page_width, page_height))
+        draw_overlay(pdf, reg, settings, page_width, page_height)
         pdf.save()
         overlay = fitz.open(stream=overlay_buffer.getvalue(), filetype="pdf")
-        page.show_pdf_page(page.rect, overlay, 0)
-        output = source.tobytes()
-        source.close()
+        base[0].show_pdf_page(base[0].rect, overlay, 0)
+        result = base.tobytes()
+        base.close()
         overlay.close()
-        return output
+        return result
 
     image = Image.open(io.BytesIO(template_bytes)).convert("RGB")
-    pixel_width, pixel_height = image.size
-    # Preserve the uploaded image's proportions rather than stretching it.
-    page_width = 842.0
-    page_height = page_width * pixel_height / pixel_width
     background = io.BytesIO()
     image.save(background, format="PNG")
     background.seek(0)
 
     output = io.BytesIO()
-    pdf = canvas.Canvas(output, pagesize=(page_width, page_height))
-    pdf.drawImage(ImageReader(background), 0, 0, width=page_width, height=page_height)
+    pdf = canvas.Canvas(output, pagesize=(page_width, page_height), pageCompression=1)
+    # Fill the full A4 landscape page to avoid printer scaling or white margins.
+    pdf.drawImage(ImageReader(background), 0, 0,
+                  width=page_width, height=page_height, preserveAspectRatio=False)
     draw_overlay(pdf, reg, settings, page_width, page_height)
     pdf.save()
     return output.getvalue()
 
 
+def _fit_font_size(text, font_name, starting_size, max_width, minimum=10):
+    size = float(starting_size)
+    while size > minimum and pdfmetrics.stringWidth(text, font_name, size) > max_width:
+        size -= 0.5
+    return size
+
+
 def draw_overlay(pdf, reg, settings, width, height):
-    positions = settings.get("positions") or {}
-    font_sizes = settings.get("font_sizes") or {}
+    # Fixed layout calibrated to the user's approved sample image.
+    # Coordinates are A4-landscape points measured from the bottom-left.
+    navy = (0.08, 0.17, 0.36)
 
-    # Coordinates are points from the bottom-left of the page.
-    defaults = {
-        "title": [width * 0.20, height * 0.465],
-        "name": [width * 0.56, height * 0.465],
-        "designation": [width * 0.56, height * 0.395],
-        "college": [width * 0.48, height * 0.325],
-        "category": [width / 2, height * 0.32],
-        "event": [width / 2, height * 0.25],
-        "certificate_id": [width * 0.83, height * 0.10],
-    }
+    # Reprint the title choices so only the selected title is bold.
+    # The white patch covers the pre-printed title text in the background.
+    pdf.setFillColorRGB(1, 1, 1)
+    pdf.rect(121, 262, 145, 39, stroke=0, fill=1)
+    pdf.setFillColorRGB(*navy)
+    selected_title = clean(reg.get("title"))
+    if selected_title not in ("Dr.", "Mr.", "Mrs.", "Ms."):
+        selected_title = "Mr."
+    title_parts = ["Dr.", "/", "Mr.", "/", "Ms."]
+    title_x = 124
+    for title_part in title_parts:
+        title_font = "Times-BoldItalic" if title_part == selected_title else "Times-Italic"
+        pdf.setFont(title_font, 28.5)
+        pdf.drawString(title_x, 267, title_part)
+        title_x += pdfmetrics.stringWidth(title_part, title_font, 28.5)
 
-    # Fields can be adjusted later through the admin position controls.
-    fields = [
-        ("title", reg.get("title") or ""),
-        ("name", reg.get("full_name") or ""),
-        ("designation", reg.get("designation") or ""),
-        ("college", reg.get("college") or ""),
-    ]
+    # Name and designation/class share the first writing line.
+    name = clean(reg.get("full_name"))
+    designation = clean(reg.get("designation"))
+    first_line = name if not designation else f"{name}, {designation}"
+    name_font = "Times-Italic"
+    designation_font = "Times-Roman"
+    name_size = 27
+    designation_size = 27
+    name_width = pdfmetrics.stringWidth(name, name_font, name_size)
+    designation_text = f", {designation}" if designation else ""
+    designation_width = pdfmetrics.stringWidth(designation_text, designation_font, designation_size)
+    total_width = name_width + designation_width
+    if total_width > 390:
+        factor = 390 / total_width
+        name_size *= factor
+        designation_size *= factor
+        name_width = pdfmetrics.stringWidth(name, name_font, name_size)
+        designation_width = pdfmetrics.stringWidth(designation_text, designation_font, designation_size)
+    cursor_x = 466 - (name_width + designation_width) / 2
+    pdf.setFont(name_font, name_size)
+    pdf.drawString(cursor_x, 268, name[:120])
+    pdf.setFont(designation_font, designation_size)
+    pdf.drawString(cursor_x + name_width, 268, designation_text[:80])
 
-    pdf.setFillColorRGB(0.08, 0.08, 0.08)
-    for key, value in fields:
-        if not value:
-            continue
-        x, y = positions.get(key, defaults[key])
-        default_size = 16 if key == "name" else 13
-        size = int(font_sizes.get(key, default_size))
-        font = "Helvetica-Bold" if key == "title" else ("Helvetica-Oblique" if key in ("name", "designation", "college") else "Helvetica")
-        pdf.setFont(font, size)
-        pdf.drawCentredString(float(x), float(y), str(value)[:150])
+    # College is centered on the second writing line.
+    college = clean(reg.get("college"))
+    college_font = "Times-Italic"
+    college_size = _fit_font_size(college, college_font, 26, 475, 14)
+    pdf.setFont(college_font, college_size)
+    pdf.drawCentredString(397, 232, college[:180])
 
-    # QR code is unique to each event-specific certificate ID.
+    # Unique QR verification code in the lower-right corner.
     certificate_id = reg.get("certificate_id")
     if certificate_id:
         verify_base = PUBLIC_BASE_URL or request_host_base()
         verify_url = f"{verify_base}/verify/{certificate_id}"
-        qr = qrcode.QRCode(box_size=3, border=1)
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=5,
+            border=2,
+        )
         qr.add_data(verify_url)
         qr.make(fit=True)
         qr_image = qr.make_image(fill_color="black", back_color="white").convert("RGB")
         qr_buffer = io.BytesIO()
         qr_image.save(qr_buffer, format="PNG")
         qr_buffer.seek(0)
-        qr_size = int(settings.get("qr_size", 48))
-        pdf.drawImage(ImageReader(qr_buffer), width - qr_size - 24, 18,
-                      width=qr_size, height=qr_size)
+        qr_size = 47
+        pdf.drawImage(ImageReader(qr_buffer), width - qr_size - 13, 11,
+                      width=qr_size, height=qr_size, mask="auto")
 
 
 def active_options(table_name, column_name):
@@ -276,7 +311,7 @@ def dashboard():
     }
     return render_template(
         "admin.html", rows=rows, counts=counts, settings=get_template(),
-        events=(supabase.table("events").select("*").order("event_name").execute().data or []),
+        events=active_options("events", "event_name"),
         colleges=active_options("colleges", "college_name"),
         designations=active_options("designations", "designation_name")
     )
@@ -606,3 +641,4 @@ def not_found(error):
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+
