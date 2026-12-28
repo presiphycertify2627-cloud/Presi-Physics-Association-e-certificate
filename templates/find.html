@@ -1,2 +1,74 @@
-{% extends "base.html" %}{% block content %}<section class="panel narrow"><h1>Find your certificate</h1><p class="muted">Enter the email address used during registration. Certificate ID is optional.</p><form method="post"><label>Registered email<input type="email" name="email" required></label><label>Certificate ID (optional)<input name="certificate_id"></label><button>Search</button></form>
-{% if result %}<div class="result"><h2>Certificate available</h2><p><strong>{{result.full_name}}</strong></p><a class="button" href="/download/{{result.download_token}}">Download PDF certificate</a></div>{% endif %}</section>{% endblock %}
+{% extends "base.html" %}
+
+{% block content %}
+
+<section class="panel narrow">
+
+    <h1>Find Your Certificate</h1>
+
+    <p class="muted">
+        Enter your registered email address to find your certificates.
+    </p>
+
+    <form method="post">
+
+        <label>Registered Email
+            <input type="email"
+                   name="email"
+                   required
+                   placeholder="Enter registered email">
+        </label>
+
+        <button type="submit">Search Certificates</button>
+
+    </form>
+
+    {% if results %}
+
+        <div class="result">
+
+            <h2>Certificates Available</h2>
+
+            {% for result in results %}
+
+                <div class="certificate-item">
+
+                    <hr>
+
+                    <p>
+                        <strong>Name:</strong>
+                        {{ result.full_name }}
+                    </p>
+
+                    <p>
+                        <strong>Event:</strong>
+                        {{ result.event_name }}
+                    </p>
+
+                    <p>
+                        <strong>Certificate ID:</strong>
+                        {{ result.certificate_id }}
+                    </p>
+
+                    <a class="button"
+                       href="{{ url_for('download', token=result.download_token) }}">
+                        Download PDF Certificate
+                    </a>
+
+                </div>
+
+            {% endfor %}
+
+        </div>
+
+    {% elif request.method == 'POST' %}
+
+        <div class="result">
+            <p>No approved certificates found for this email address.</p>
+        </div>
+
+    {% endif %}
+
+</section>
+
+{% endblock %}
