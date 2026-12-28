@@ -1,10 +1,104 @@
-{% extends "base.html" %}{% block content %}
-<section class="panel narrow"><h1>Certificate registration</h1><p class="muted">Submit your details. Your certificate will be available after admin approval.</p>
-<form method="post">
-<label>Full name (as it should appear)<input name="full_name" required maxlength="120"></label>
-<label>Email address<input name="email" type="email" required></label>
-<label>College / Institution<input name="college" maxlength="180"></label>
-<label>Category<select name="category"><option>Participant</option><option>Coordinator</option><option>Volunteer</option><option>Organising Committee</option><option>Winner</option></select></label>
-<label>Certificate wording<input name="certificate_type" placeholder="Participation / Appreciation / Achievement"></label>
-<label>Event name<input name="event_name" placeholder="Event name"></label>
-<button>Submit registration</button></form></section>{% endblock %}
+{% extends "base.html" %}
+{% block content %}
+
+<section class="panel narrow">
+    <h1>Certificate Registration</h1>
+
+    <p class="muted">
+        Enter your details and select the events for which you require certificates.
+        Each selected event will receive a separate certificate.
+    </p>
+
+    <form method="post">
+
+        <label>Title
+            <select name="title" required>
+                <option value="">Select title</option>
+                <option>Mr.</option>
+                <option>Mrs.</option>
+                <option>Ms.</option>
+                <option>Dr.</option>
+            </select>
+        </label>
+
+        <label>Full Name
+            <input name="full_name"
+                   required
+                   maxlength="120"
+                   placeholder="Enter your full name">
+        </label>
+
+        <label>Email Address
+            <input name="email"
+                   type="email"
+                   required
+                   placeholder="Enter your email">
+        </label>
+
+        <label>College / Institution
+            <select name="college" required>
+                <option value="">Select your college</option>
+                {% for c in colleges %}
+                    <option value="{{ c.college_name }}">
+                        {{ c.college_name }}
+                    </option>
+                {% endfor %}
+            </select>
+        </label>
+
+        <label>Designation / Class
+            <select name="designation">
+                <option value="">Select designation / class</option>
+                {% for d in designations %}
+                    <option value="{{ d.designation_name }}">
+                        {{ d.designation_name }}
+                    </option>
+                {% endfor %}
+            </select>
+        </label>
+
+        <label>Category
+            <select name="category" required>
+                <option>Participant</option>
+                <option>Coordinator</option>
+                <option>Volunteer</option>
+                <option>Organising Committee</option>
+                <option>Winner</option>
+            </select>
+        </label>
+
+        <label>Certificate Wording
+            <select name="certificate_type" required>
+                <option>Participation</option>
+                <option>Appreciation</option>
+                <option>Achievement</option>
+            </select>
+        </label>
+
+        <div class="event-selection">
+            <h3>Select Events</h3>
+            <p class="muted">
+                You can select more than one event.
+                Each event will have a separate certificate.
+            </p>
+
+            {% for e in events %}
+                <label class="event-option">
+                    <input type="checkbox"
+                           name="event_ids"
+                           value="{{ e.id }}">
+                    {{ e.event_name }}
+                </label>
+            {% else %}
+                <p class="muted">
+                    No events are currently available for registration.
+                </p>
+            {% endfor %}
+        </div>
+
+        <button type="submit">Submit Registration</button>
+
+    </form>
+</section>
+
+{% endblock %}
