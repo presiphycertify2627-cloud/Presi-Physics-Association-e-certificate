@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block content %}
+<div class="topline"><div><p class="eyebrow">ADMINISTRATION</p><h1>Dashboard</h1></div><a href="/logout">Log out</a></div>
+<div class="stats">
+{% for label,value in [('Total',counts.total),('Pending',counts.pending),('Approved',counts.approved),('Rejected',counts.rejected),('Generated',counts.generated),('Email status: sent',counts.sent)] %}
+<div class="stat"><span>{{label}}</span><strong>{{value}}</strong></div>{% endfor %}
+</div>
+<div class="grid2">
+<section class="panel"><h2>Import registrations (CSV)</h2><p class="muted">Required headers: full_name,email. Optional: college,category,certificate_type,event_name.</p><form method="post" action="/admin/import" enctype="multipart/form-data"><input type="file" name="csv_file" accept=".csv" required><button>Import CSV</button></form></section>
+<section class="panel"><h2>Add registration</h2><form method="post" action="/admin/add" class="formgrid">
+<label>Full name<input name="full_name" required></label><label>Email<input name="email" type="email" required></label>
+<label>College<input name="college"></label><label>Category<input name="category" placeholder="Participant / Volunteer"></label>
+<label>Certificate wording<input name="certificate_type" placeholder="Participation / Appreciation"></label><label>Event<input name="event_name"></label><button class="span2">Add as pending</button></form></section>
+</div>
+<section class="panel"><h2>Certificate template</h2><p class="muted">Upload your designed certificate background (PDF, PNG or JPG). Text positions may need adjustment for your specific design.</p>
+<form method="post" action="/admin/template" enctype="multipart/form-data"><input type="file" name="template" accept=".pdf,.png,.jpg,.jpeg" required><button>Upload template</button></form>
+{% if settings %}<p class="success-text">Template configured: {{settings.template_type}}</p>{% endif %}</section>
+<section class="panel action-panel"><div><h2>Generate certificates</h2><p class="muted">Generates PDFs for all approved registrations that do not already have a certificate.</p></div><form method="post" action="/admin/generate" onsubmit="return confirm('Generate certificates for all approved registrations without a PDF?')"><button>Generate all approved certificates</button></form></section>
+<section class="panel action-panel"><div><h2>Email certificates with Brevo</h2><p class="muted">Sends individually attached PDFs to approved participants whose email status is not SENT. Brevo Free currently allows up to 300 emails per day; remaining recipients can retrieve certificates through the portal or be emailed on a later day.</p></div><form method="post" action="/admin/send-links" onsubmit="return confirm('Send certificate PDFs to up to 300 approved recipients?')"><button>Send unsent certificates via Brevo</button></form></section>
+<section class="panel"><div class="topline"><h2>Registrations</h2><a href="/admin/export">Export CSV</a></div>
+<div class="tablewrap"><table><thead><tr><th>Name / email</th><th>Category</th><th>Status</th><th>Certificate</th><th>Action</th></tr></thead><tbody>
+{% for r in rows %}<tr><td><strong>{{r.full_name}}</strong><br><small>{{r.email}}</small></td><td>{{r.category}}</td><td><span class="pill {{r.status|lower}}">{{r.status}}</span></td><td>{% if r.certificate_path %}<span class="pill approved">Generated</span><br><small>{{r.certificate_id}}</small>{% else %}<span class="muted">Not generated</span>{% endif %}</td><td><form method="post" action="/admin/status/{{r.id}}" class="inline"><select name="status"><option {% if r.status=='PENDING' %}selected{% endif %}>PENDING</option><option {% if r.status=='APPROVED' %}selected{% endif %}>APPROVED</option><option {% if r.status=='REJECTED' %}selected{% endif %}>REJECTED</option></select><button class="small">Save</button></form></td></tr>
+{% else %}<tr><td colspan="5">No registrations yet.</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

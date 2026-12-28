@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block content %}
+<section class="panel narrow"><h1>Certificate registration</h1><p class="muted">Submit your details. Your certificate will be available after admin approval.</p>
+<form method="post">
+<label>Full name (as it should appear)<input name="full_name" required maxlength="120"></label>
+<label>Email address<input name="email" type="email" required></label>
+<label>College / Institution<input name="college" maxlength="180"></label>
+<label>Category<select name="category"><option>Participant</option><option>Coordinator</option><option>Volunteer</option><option>Organising Committee</option><option>Winner</option></select></label>
+<label>Certificate wording<input name="certificate_type" placeholder="Participation / Appreciation / Achievement"></label>
+<label>Event name<input name="event_name" placeholder="Event name"></label>
+<button>Submit registration</button></form></section>{% endblock %}
