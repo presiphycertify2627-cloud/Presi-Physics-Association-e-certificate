@@ -193,7 +193,7 @@
   <div class="tablewrap">
     <table>
       <thead>
-        <tr><th>Name / email</th><th>Event</th><th>College</th><th>Category</th><th>Status</th><th>Certificate</th><th>Action</th></tr>
+        <tr><th>Name / email</th><th>Event</th><th>College</th><th>Category</th><th>Status</th><th>Certificate</th><th>Manage</th></tr>
       </thead>
       <tbody>
         {% for r in rows %}
@@ -218,6 +218,10 @@
                 </select>
                 <button class="small" type="submit">Save</button>
               </form>
+              <form method="post" action="/admin/delete/{{ r.id }}" class="inline mt-2"
+                    onsubmit="return confirm('Permanently delete this registration and its stored certificate? This cannot be undone. Any email already sent cannot be recalled.');">
+                <button class="small danger" type="submit">Delete</button>
+              </form>
             </td>
           </tr>
         {% else %}
@@ -228,4 +232,14 @@
   </div>
 </section>
 
+<style>
+  .small.danger {
+    background: #b42318;
+    border: 1px solid #b42318;
+    color: #fff;
+  }
+  .small.danger:hover {
+    background: #8f1b13;
+  }
+</style>
 {% endblock %}
