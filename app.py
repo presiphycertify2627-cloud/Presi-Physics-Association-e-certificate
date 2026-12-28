@@ -276,7 +276,7 @@ def dashboard():
     }
     return render_template(
         "admin.html", rows=rows, counts=counts, settings=get_template(),
-        events=active_options("events", "event_name"),
+        events=(supabase.table("events").select("*").order("event_name").execute().data or []),
         colleges=active_options("colleges", "college_name"),
         designations=active_options("designations", "designation_name")
     )
