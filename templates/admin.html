@@ -120,27 +120,33 @@
 
 <section class="panel">
   <h2>Event certificate templates</h2>
-  <p class="muted">Each event has its own template. Replacing a template affects future certificate generation only; already generated PDFs remain unchanged.</p>
+  <p class="muted">Upload three separate templates for each event. The registration category automatically selects the matching certificate template. Existing generated PDFs remain unchanged.</p>
   {% for e in events %}
     <div class="panel">
       <div class="topline">
         <div>
           <strong>{{ e.event_name }}</strong>
-          {% if e.template_path %}
-            <span class="pill approved">Template uploaded</span>
-          {% else %}
-            <span class="pill pending">Template required</span>
-          {% endif %}
+          <div class="small muted">
+            Participant: {{ 'Uploaded' if e.participant_template_path or e.template_path else 'Not uploaded' }} ·
+            Volunteer: {{ 'Uploaded' if e.volunteer_template_path else 'Not uploaded' }} ·
+            Coordinator: {{ 'Uploaded' if e.coordinator_template_path else 'Not uploaded' }}
+          </div>
         </div>
         <form method="post" action="/admin/option/events/{{ e.id }}/toggle">
           <button class="small" type="submit">{{ 'Deactivate' if e.active else 'Activate' }}</button>
         </form>
       </div>
       <form method="post" action="/admin/event/{{ e.id }}/template" enctype="multipart/form-data">
-        <label>Upload / replace template for {{ e.event_name }}
-          <input type="file" name="template" accept=".pdf,.png,.jpg,.jpeg" required>
+        <label>Participant certificate template (PDF / PNG / JPG)
+          <input type="file" name="participant_template" accept=".pdf,.png,.jpg,.jpeg">
         </label>
-        <button type="submit">Save event template</button>
+        <label>Volunteer certificate template (PDF / PNG / JPG)
+          <input type="file" name="volunteer_template" accept=".pdf,.png,.jpg,.jpeg">
+        </label>
+        <label>Coordinator certificate template (PDF / PNG / JPG)
+          <input type="file" name="coordinator_template" accept=".pdf,.png,.jpg,.jpeg">
+        </label>
+        <button type="submit">Save selected templates</button>
       </form>
     </div>
   {% else %}
