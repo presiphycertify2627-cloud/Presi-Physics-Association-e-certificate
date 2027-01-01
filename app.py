@@ -153,9 +153,9 @@ def draw_overlay(pdf, reg, settings, width, height):
 
     # Template line centres and printable widths, expressed as fractions of
     # the 2000 x 1414 artwork. The templates share this common layout.
-    name_cx, name_y, name_w = 0.583, 0.596, 0.585
-    college_cx, college_y, college_w = 0.360, 0.645, 0.520
-    competition_cx, competition_y, competition_w = 0.345, 0.694, 0.285
+    name_cx, name_y, name_w = 0.583, 0.588, 0.585
+    college_cx, college_y, college_w = 0.360, 0.637, 0.520
+    competition_cx, competition_y, competition_w = 0.345, 0.686, 0.285
 
     def point(x_fraction, y_fraction):
         return x_fraction * width, height - (y_fraction * height)
@@ -165,17 +165,17 @@ def draw_overlay(pdf, reg, settings, width, height):
 
     # Title and name are one continuous string; no separate title patch.
     x, y = point(name_cx, name_y)
-    size = _fit_font_size(name_text, "Times-Bold", 16, width * name_w, 10)
+    size = _fit_font_size(name_text, "Times-Bold", 22, width * name_w, 13)
     pdf.setFont("Times-Bold", size)
     pdf.drawCentredString(x, y, name_text[:160])
 
     x, y = point(college_cx, college_y)
-    size = _fit_font_size(college, "Times-Italic", 15, width * college_w, 9)
+    size = _fit_font_size(college, "Times-Italic", 20, width * college_w, 12)
     pdf.setFont("Times-Italic", size)
     pdf.drawCentredString(x, y, college[:180])
 
     x, y = point(competition_cx, competition_y)
-    size = _fit_font_size(competition, "Times-Italic", 15, width * competition_w, 8)
+    size = _fit_font_size(competition, "Times-Italic", 20, width * competition_w, 11)
     pdf.setFont("Times-Italic", size)
     pdf.drawCentredString(x, y, competition[:180])
     pdf.restoreState()
