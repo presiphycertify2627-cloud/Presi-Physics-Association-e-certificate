@@ -184,6 +184,13 @@ def draw_overlay(pdf, reg, settings, width, height):
     pdf.drawString(128, 239, "of")
     pdf.drawCentredString(397, 232, college[:180])
 
+    # Selected competition name on the third writing line.
+    event_name = clean(reg.get("event_name"))
+    event_font = "Times-Italic"
+    event_size = _fit_font_size(event_name, event_font, 26, 470, 14)
+    pdf.setFont(event_font, event_size)
+    pdf.drawCentredString(397, 195, event_name[:180])
+
     # Unique QR verification code in the lower-right corner.
     certificate_id = reg.get("certificate_id")
     if certificate_id:
@@ -222,19 +229,9 @@ def index():
 def register():
     colleges = active_options("colleges", "college_name")
     designations = active_options("designations", "designation_name")
-
-    # Exactly one event is published for public registration at a time.
-    published_rows = (supabase.table("events").select("*")
-                      .eq("active", True)
-                      .eq("registration_visible", True)
-                      .limit(1).execute().data or [])
-    event = published_rows[0] if published_rows else None
+    events = active_options("events", "event_name")
 
     if request.method == "POST":
-        if not event:
-            flash("Registration is currently closed. Please check again later.", "error")
-            return redirect(url_for("register"))
-
         full_name = clean(request.form.get("full_name"))
         email = clean(request.form.get("email")).lower()
         college = clean(request.form.get("college"))
@@ -242,58 +239,75 @@ def register():
         title = clean(request.form.get("title"))
         category = clean(request.form.get("category"))
         certificate_type = clean(request.form.get("certificate_type")) or "Participation"
+        selected_ids = list(dict.fromkeys(request.form.getlist("event_ids")))
 
-        if not full_name or not email or not college or not category:
-            flash("Please complete all required fields.", "error")
+        def show_form_error(message):
+            flash(message, "error")
             return render_template("register.html", colleges=colleges,
-                                   designations=designations, event=event)
+                                   designations=designations, events=events)
 
+        if not full_name or not email or not college or not designation or not category:
+            return show_form_error("Please complete all required fields.")
+        if not selected_ids:
+            return show_form_error("Select at least one competition.")
         if category not in ("Participant", "Volunteer", "Coordinator"):
-            flash("Please select a valid registration category.", "error")
-            return render_template("register.html", colleges=colleges,
-                                   designations=designations, event=event)
+            return show_form_error("Please select a valid registration category.")
 
         valid_colleges = {str(x["college_name"]) for x in colleges}
         valid_designations = {str(x["designation_name"]) for x in designations}
-        if college not in valid_colleges:
-            flash("Please select a valid college from the list.", "error")
-            return render_template("register.html", colleges=colleges,
-                                   designations=designations, event=event)
-        if designation and designation not in valid_designations:
-            flash("Please select a valid class/designation.", "error")
-            return render_template("register.html", colleges=colleges,
-                                   designations=designations, event=event)
+        valid_events = {str(x["id"]): x for x in events}
 
-        # Volunteer eligibility is restricted to B.Sc.; Coordinator to M.Sc.
+        if college not in valid_colleges:
+            return show_form_error("Please select a valid college from the list.")
+        if designation not in valid_designations:
+            return show_form_error("Please select a valid class/designation.")
         degree_text = designation.lower()
         if category == "Volunteer" and "b.sc" not in degree_text:
-            flash("Volunteer registration is only for B.Sc. students. Select your B.Sc. class.", "error")
-            return render_template("register.html", colleges=colleges,
-                                   designations=designations, event=event)
+            return show_form_error("Volunteer registration is only for B.Sc. students. Select your B.Sc. class.")
         if category == "Coordinator" and "m.sc" not in degree_text:
-            flash("Coordinator registration is only for M.Sc. students. Select your M.Sc. class.", "error")
-            return render_template("register.html", colleges=colleges,
-                                   designations=designations, event=event)
+            return show_form_error("Coordinator registration is only for M.Sc. students. Select your M.Sc. class.")
 
-        row = {
-            "full_name": full_name,
-            "email": email,
-            "title": title,
-            "college": college,
-            "designation": designation,
-            "category": category,
-            "certificate_type": certificate_type,
-            "event_id": event["id"],
-            "event_name": event["event_name"],
-            "status": "PENDING",
-            "download_token": secrets.token_urlsafe(24),
-        }
-        supabase.table("registrations").insert(row).execute()
-        flash(f"Your registration for {event['event_name']} has been submitted successfully.", "success")
-        return redirect(url_for("find_certificate"))
+        invalid_ids = [event_id for event_id in selected_ids if event_id not in valid_events]
+        if invalid_ids:
+            return show_form_error("One or more selected competitions are no longer available. Please refresh and select again.")
+
+        added, duplicates = 0, 0
+        for event_id in selected_ids:
+            event = valid_events[event_id]
+            # Avoid creating the same person's registration for the same competition twice.
+            existing = (supabase.table("registrations").select("id")
+                        .eq("email", email).eq("event_id", event["id"])
+                        .neq("status", "REJECTED").limit(1).execute().data or [])
+            if existing:
+                duplicates += 1
+                continue
+
+            row = {
+                "full_name": full_name,
+                "email": email,
+                "title": title,
+                "college": college,
+                "designation": designation,
+                "category": category,
+                "certificate_type": certificate_type,
+                "event_id": event["id"],
+                "event_name": event["event_name"],
+                "status": "PENDING",
+                "download_token": secrets.token_urlsafe(24),
+            }
+            supabase.table("registrations").insert(row).execute()
+            added += 1
+
+        if added:
+            message = f"Registration submitted for {added} competition(s). Each competition will receive a separate certificate after approval."
+            if duplicates:
+                message += f" {duplicates} duplicate selection(s) were skipped."
+            flash(message, "success")
+            return redirect(url_for("find_certificate"))
+        return show_form_error("You are already registered for all the selected competitions.")
 
     return render_template("register.html", colleges=colleges,
-                           designations=designations, event=event)
+                           designations=designations, events=events)
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -327,8 +341,6 @@ def dashboard():
     return render_template(
         "admin.html", rows=rows, counts=counts, settings=get_template(),
         events=active_options("events", "event_name"),
-        published_event=next((e for e in active_options("events", "event_name")
-                              if e.get("registration_visible")), None),
         colleges=active_options("colleges", "college_name"),
         designations=active_options("designations", "designation_name")
     )
@@ -421,7 +433,7 @@ def add_event():
         flash("Enter an event name.", "error")
     else:
         try:
-            supabase.table("events").insert({"event_name": name, "active": True, "registration_visible": False}).execute()
+            supabase.table("events").insert({"event_name": name, "active": True}).execute()
             flash("Event added. Upload its template next.", "success")
         except Exception as exc:
             flash(f"Could not add event: {exc}", "error")
@@ -577,8 +589,9 @@ def generate_all():
                             "font_sizes": {},
                             "qr_size": 48,
                         }
-            # Backward compatibility for registrations created before event templates.
-            if not settings:
+            # Use the global legacy template only for old registrations that have
+            # no event_id. Never silently use the wrong category template.
+            if not settings and not reg.get("event_id"):
                 settings = get_template()
             if not settings or not settings.get("template_path"):
                 no_template += 1
