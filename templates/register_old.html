@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+.registration-wrap{max-width:850px;margin:30px auto}
+.registration-hero{background:linear-gradient(135deg,#101d43,#263e70);color:#fff;border-radius:18px;padding:30px;margin-bottom:22px}
+.registration-hero .eyebrow{letter-spacing:2px;font-size:.78rem;color:#e7c875;font-weight:700}
+.registration-hero h1{font-weight:800;margin:8px 0}
+.registration-card{border:1px solid #e5e8ef;border-radius:18px;padding:26px;background:#fff;box-shadow:0 10px 30px rgba(20,35,70,.06)}
+.category-choice{display:block;height:100%;border:2px solid #e2e6ee;border-radius:14px;padding:17px;cursor:pointer;transition:.15s}
+.category-choice:has(input:checked){border-color:#b58a2a;background:#fffaf0}
+.category-choice input{accent-color:#9b741e}
+.category-choice strong{display:block;font-size:1.03rem;margin:7px 0 3px}
+.category-choice small{color:#667085}
+.form-label{font-weight:600}
+</style>
+<div class="registration-wrap">
+  <div class="registration-hero">
+    <div class="eyebrow">DEPARTMENT OF PHYSICS · PRESIDENCY COLLEGE (AUTONOMOUS)</div>
+    <h1>FIZIKA’27 Registration</h1>
+    <p class="mb-0">Select one or more competitions in which you wish to participate.</p>
+  </div>
+  {% if not events %}
+  <div class="alert alert-info registration-card">
+    <h4>Registration is currently closed</h4>
+    <p class="mb-0">No competitions are currently open for registration. Please check again later.</p>
+  </div>
+  {% else %}
+  <div class="registration-card">
+    <div class="mb-4">
+      <div class="text-secondary small fw-semibold">MAIN EVENT</div>
+      <h2 class="fw-bold mb-1">FIZIKA’27 – National-Level Intercollegiate Meet</h2>
+      <span class="badge text-bg-success">Registration Open</span>
+    </div>
+    <form method="post">
+      <h5 class="fw-bold mb-3">Personal Details</h5>
+      <div class="row g-3">
+        <div class="col-md-3">
+          <label class="form-label" for="title">Title</label>
+          <select class="form-select" id="title" name="title">
+            <option value="">Select</option><option>Mr.</option><option>Ms.</option><option>Mrs.</option><option>Dr.</option>
+          </select>
+        </div>
+        <div class="col-md-9">
+          <label class="form-label" for="full_name">Full Name *</label>
+          <input class="form-control" id="full_name" name="full_name" required>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="email">Email ID *</label>
+          <input class="form-control" type="email" id="email" name="email" required>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="college">College Name *</label>
+          <select class="form-select" id="college" name="college" required>
+            <option value="">Select your college</option>
+            {% for c in colleges %}<option value="{{ c.college_name }}">{{ c.college_name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-12">
+          <label class="form-label" for="designation">Class / Year of Study *</label>
+          <select class="form-select" id="designation" name="designation" required>
+            <option value="">Select your class</option>
+            {% for d in designations %}<option value="{{ d.designation_name }}">{{ d.designation_name }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <hr class="my-4">
+      <h5 class="fw-bold mb-2">Select Competition(s) *</h5>
+      <p class="text-secondary small">You may select multiple competitions. A separate registration and certificate will be created for each selected competition.</p>
+      <div class="row g-2">
+        {% for e in events %}
+        <div class="col-md-6">
+          <label class="category-choice d-flex align-items-center gap-2">
+            <input type="checkbox" name="event_ids" value="{{ e.id }}">
+            <strong class="m-0">{{ e.event_name }}</strong>
+          </label>
+        </div>
+        {% endfor %}
+      </div>
+      <hr class="my-4">
+      <h5 class="fw-bold mb-2">Select Registration Category *</h5>
+      <p class="text-secondary small">Volunteer registration is for B.Sc. students; Coordinator registration is for M.Sc. students.</p>
+      <div class="row g-3">
+        <div class="col-md-4"><label class="category-choice">
+          <input type="radio" name="category" value="Participant" required>
+          <strong>PARTICIPANT</strong><small>For students participating in the event.</small>
+        </label></div>
+        <div class="col-md-4"><label class="category-choice">
+          <input type="radio" name="category" value="Volunteer" required>
+          <strong>VOLUNTEER</strong><small>For B.Sc. students.</small>
+        </label></div>
+        <div class="col-md-4"><label class="category-choice">
+          <input type="radio" name="category" value="Coordinator" required>
+          <strong>COORDINATOR</strong><small>For M.Sc. students.</small>
+        </label></div>
+      </div>
+      <input type="hidden" name="certificate_type" value="Participation">
+      <button type="submit" class="btn btn-dark btn-lg w-100 mt-4">Submit Registration</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const radios = document.querySelectorAll('input[name="category"]');
+  const select = document.getElementById("designation");
+  if (!select) return;
+  const options = Array.from(select.options).slice(1).map(o => ({value:o.value,text:o.text}));
+  function refresh() {
+    const chosen = document.querySelector('input[name="category"]:checked');
+    const category = chosen ? chosen.value : "Participant";
+    const previous = select.value;
+    select.innerHTML = '<option value="">Select your class</option>';
+    options.forEach(item => {
+      const lower = item.text.toLowerCase();
+      const allowed = category === "Volunteer" ? lower.includes("b.sc")
+                    : category === "Coordinator" ? lower.includes("m.sc") : true;
+      if (allowed) {
+        const opt = document.createElement("option");
+        opt.value = item.value; opt.textContent = item.text; select.appendChild(opt);
+      }
+    });
+    if (Array.from(select.options).some(o => o.value === previous)) select.value = previous;
+  }
+  radios.forEach(r => r.addEventListener("change", refresh));
+  refresh();
+});
+</script>
+{% endblock %}
