@@ -454,25 +454,41 @@ def publish_registration_event():
 @admin_required
 def upload_event_template(event_id):
     event = get_event(event_id)
-    uploaded = request.files.get("template")
-    if not event or not uploaded or not uploaded.filename:
-        flash("Select an event and a certificate template.", "error")
+    if not event:
+        flash("Event not found.", "error")
         return redirect(url_for("dashboard"))
 
-    filename = secure_filename(uploaded.filename)
-    extension = filename.rsplit(".", 1)[-1].lower()
-    if extension not in ("pdf", "png", "jpg", "jpeg"):
-        flash("Only PDF, PNG and JPG templates are supported.", "error")
-        return redirect(url_for("dashboard"))
+    category_fields = {
+        "participant": ("participant_template_path", "participant_template_type"),
+        "volunteer": ("volunteer_template_path", "volunteer_template_type"),
+        "coordinator": ("coordinator_template_path", "coordinator_template_type"),
+    }
+    saved, errors = 0, []
 
-    path = f"templates/events/{event_id}/{uuid.uuid4().hex}_{filename}"
-    content_type = "application/pdf" if extension == "pdf" else ("image/png" if extension == "png" else "image/jpeg")
-    upload_bytes(path, uploaded.read(), content_type)
-    supabase.table("events").update({
-        "template_path": path,
-        "template_type": "pdf" if extension == "pdf" else "image"
-    }).eq("id", event_id).execute()
-    flash(f"Template saved for {event['event_name']}. Existing generated certificates are unchanged.", "success")
+    for category, (path_column, type_column) in category_fields.items():
+        uploaded = request.files.get(f"{category}_template")
+        if not uploaded or not uploaded.filename:
+            continue
+        filename = secure_filename(uploaded.filename)
+        extension = filename.rsplit(".", 1)[-1].lower()
+        if extension not in ("pdf", "png", "jpg", "jpeg"):
+            errors.append(f"{category.title()}: only PDF, PNG and JPG are supported")
+            continue
+        path = f"templates/events/{event_id}/{category}/{uuid.uuid4().hex}_{filename}"
+        content_type = "application/pdf" if extension == "pdf" else ("image/png" if extension == "png" else "image/jpeg")
+        upload_bytes(path, uploaded.read(), content_type)
+        supabase.table("events").update({
+            path_column: path,
+            type_column: "pdf" if extension == "pdf" else "image"
+        }).eq("id", event_id).execute()
+        saved += 1
+
+    if saved:
+        flash(f"Saved {saved} template(s) for {event['event_name']}. Existing generated certificates are unchanged.", "success")
+    if errors:
+        flash("; ".join(errors), "error")
+    if not saved and not errors:
+        flash("Choose at least one category template to upload.", "error")
     return redirect(url_for("dashboard"))
 
 
@@ -537,14 +553,30 @@ def generate_all():
             settings = None
             if reg.get("event_id"):
                 event = get_event(reg["event_id"])
-                if event and event.get("template_path"):
-                    settings = {
-                        "template_path": event["template_path"],
-                        "template_type": event["template_type"],
-                        "positions": {},
-                        "font_sizes": {},
-                        "qr_size": 48,
+                if event:
+                    category_key = clean(reg.get("category")).lower()
+                    template_columns = {
+                        "participant": ("participant_template_path", "participant_template_type"),
+                        "volunteer": ("volunteer_template_path", "volunteer_template_type"),
+                        "coordinator": ("coordinator_template_path", "coordinator_template_type"),
                     }
+                    path_column, type_column = template_columns.get(
+                        category_key, ("participant_template_path", "participant_template_type")
+                    )
+                    selected_path = event.get(path_column)
+                    selected_type = event.get(type_column)
+                    # Existing single-template events remain usable for Participants.
+                    if not selected_path and category_key == "participant":
+                        selected_path = event.get("template_path")
+                        selected_type = event.get("template_type")
+                    if selected_path:
+                        settings = {
+                            "template_path": selected_path,
+                            "template_type": selected_type,
+                            "positions": {},
+                            "font_sizes": {},
+                            "qr_size": 48,
+                        }
             # Backward compatibility for registrations created before event templates.
             if not settings:
                 settings = get_template()
