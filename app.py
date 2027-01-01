@@ -127,35 +127,62 @@ def make_certificate(reg, settings):
     return output.getvalue()
 
 
-def _fit_font_size(text, font_name, starting_size, max_width, minimum=10):
+def _fit_font_size(text, font_name, starting_size, max_width, minimum=8):
+    """Return the largest font size that keeps the complete text inside its field."""
+    text = clean(text)
+    if not text:
+        return float(starting_size)
     size = float(starting_size)
     while size > minimum and pdfmetrics.stringWidth(text, font_name, size) > max_width:
-        size -= 0.5
+        size -= 0.25
+    # A final proportional reduction handles unusually long text without clipping.
+    measured = pdfmetrics.stringWidth(text, font_name, size)
+    if measured > max_width and measured:
+        size = max(6.0, size * (max_width / measured) * 0.98)
     return size
 
 
 def draw_overlay(pdf, reg, settings, width, height):
-    """Print only title+name, college and competition on the supplied artwork.
+    """Print the three variable fields on the selected certificate artwork.
 
-    Coordinates are proportional to the template canvas, so the same layout
-    works for the three FIZIKA'27 certificate designs without painting white
-    rectangles over the original background.
+    All three certificate categories use the same adaptive sizing and alignment
+    logic as the participation certificate. Category-specific layout values are
+    kept separate so coordination/volunteer artwork can be tuned independently
+    without changing the participation layout.
     """
     navy = (0.08, 0.17, 0.36)
 
     title = clean(reg.get("title"))
     if title not in ("Dr.", "Mr.", "Ms.", "Mrs."):
         title = "Mr."
-    name = clean(reg.get("full_name"))
-    name_text = " ".join(x for x in (title, name) if x)
+    name_text = " ".join(x for x in (title, clean(reg.get("full_name"))) if x)
     college = clean(reg.get("college"))
-    competition = clean(reg.get("event_name"))
+    competition = clean(reg.get("competition_name") or reg.get("event_name"))
 
-    # Template line centres and printable widths, expressed as fractions of
-    # the 2000 x 1414 artwork. The templates share this common layout.
-    name_cx, name_y, name_w = 0.583, 0.588, 0.585
-    college_cx, college_y, college_w = 0.360, 0.637, 0.520
-    competition_cx, competition_y, competition_w = 0.345, 0.686, 0.285
+    # Fractions refer to the blank writing lines in the supplied 2000 x 1414
+    # certificate templates. The three layouts intentionally share these
+    # measured positions; each category has its own entry for independent tuning.
+    layouts = {
+        "participant": {
+            "name": (0.583, 0.588, 0.585, 22, 13),
+            "college": (0.360, 0.637, 0.520, 20, 12),
+            "competition": (0.345, 0.686, 0.285, 20, 11),
+        },
+        "coordinator": {
+            "name": (0.583, 0.588, 0.585, 22, 13),
+            "college": (0.360, 0.637, 0.520, 20, 12),
+            "competition": (0.345, 0.686, 0.285, 20, 11),
+        },
+        "volunteer": {
+            "name": (0.583, 0.588, 0.585, 22, 13),
+            "college": (0.360, 0.637, 0.520, 20, 12),
+            "competition": (0.345, 0.686, 0.285, 20, 11),
+        },
+    }
+    category = clean(settings.get("category")).lower()
+    if category not in layouts:
+        category = "participant"
+    layout = layouts[category]
 
     def point(x_fraction, y_fraction):
         return x_fraction * width, height - (y_fraction * height)
@@ -163,21 +190,19 @@ def draw_overlay(pdf, reg, settings, width, height):
     pdf.saveState()
     pdf.setFillColorRGB(*navy)
 
-    # Title and name are one continuous string; no separate title patch.
-    x, y = point(name_cx, name_y)
-    size = _fit_font_size(name_text, "Times-Bold", 22, width * name_w, 13)
-    pdf.setFont("Times-Bold", size)
-    pdf.drawCentredString(x, y, name_text[:160])
+    # Each field is independently auto-sized to its own available line width.
+    for text_value, field, font_name in (
+        (name_text, "name", "Times-Bold"),
+        (college, "college", "Times-Italic"),
+        (competition, "competition", "Times-Italic"),
+    ):
+        cx, y_fraction, width_fraction, starting_size, minimum = layout[field]
+        x, y = point(cx, y_fraction)
+        size = _fit_font_size(text_value, font_name, starting_size,
+                              width * width_fraction, minimum)
+        pdf.setFont(font_name, size)
+        pdf.drawCentredString(x, y, text_value[:180])
 
-    x, y = point(college_cx, college_y)
-    size = _fit_font_size(college, "Times-Italic", 20, width * college_w, 12)
-    pdf.setFont("Times-Italic", size)
-    pdf.drawCentredString(x, y, college[:180])
-
-    x, y = point(competition_cx, competition_y)
-    size = _fit_font_size(competition, "Times-Italic", 20, width * competition_w, 11)
-    pdf.setFont("Times-Italic", size)
-    pdf.drawCentredString(x, y, competition[:180])
     pdf.restoreState()
 
     # Keep the existing verification QR at the bottom centre.
@@ -224,7 +249,7 @@ def category_template(event, category):
     p, t = cols[key]
     path, typ = event.get(p), event.get(t)
     if not path and key == "participant": path, typ = event.get("template_path"), event.get("template_type")
-    return {"template_path":path,"template_type":typ,"positions":{},"font_sizes":{}} if path else None
+    return {"template_path":path,"template_type":typ,"category":key,"positions":{},"font_sizes":{}} if path else None
 
 def send_certificate_email(reg, pdf_data):
     if not BREVO_API_KEY or not BREVO_SENDER_EMAIL:
