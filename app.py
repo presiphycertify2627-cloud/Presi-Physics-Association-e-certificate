@@ -421,6 +421,38 @@ def status_action(rid,action):
         except Exception as e: flash(str(e),"error")
     else: abort(400)
     return redirect(request.referrer or url_for("dashboard"))
+
+
+@app.route("/admin/delete/<int:rid>", methods=["POST"])
+@admin_required
+def delete_registration(rid):
+    try:
+        result = (
+            supabase.table("registrations")
+            .select("id,certificate_path")
+            .eq("id", rid)
+            .limit(1)
+            .execute()
+        )
+        if not result.data:
+            flash("Registration not found.", "error")
+            return redirect(request.referrer or url_for("dashboard"))
+
+        registration = result.data[0]
+        certificate_path = registration.get("certificate_path")
+
+        # Remove the stored PDF first. If this fails, retain the database row.
+        if certificate_path:
+            supabase.storage.from_(BUCKET).remove([certificate_path])
+
+        supabase.table("registrations").delete().eq("id", rid).execute()
+        flash("Registration and its certificate were permanently deleted.", "success")
+
+    except Exception as exc:
+        flash(f"Could not delete registration: {exc}", "error")
+
+    return redirect(request.referrer or url_for("dashboard"))
+
 @app.route("/admin/export")
 @admin_required
 def export_csv():
