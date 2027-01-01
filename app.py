@@ -155,7 +155,11 @@ def draw_overlay(pdf, reg, settings, width, height):
     title = clean(reg.get("title"))
     if title not in ("Dr.", "Mr.", "Ms.", "Mrs."):
         title = "Mr."
-    name_text = " ".join(x for x in (title, clean(reg.get("full_name"))) if x)
+    # Print title, participant name, and the registered class/designation
+    # together in the certificate name field. The existing adaptive font
+    # fitting below scales the complete line to the available width.
+    name_parts = [title, clean(reg.get("full_name")), clean(reg.get("designation"))]
+    name_text = " ".join(part for part in name_parts if part)
     college = clean(reg.get("college"))
     competition = clean(reg.get("competition_name") or reg.get("event_name"))
 
