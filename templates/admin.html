@@ -25,32 +25,13 @@
 <div class="grid2">
   <section class="panel">
     <h2>Add an event</h2>
-    <p class="muted">Create an event first, then upload its own certificate template below.</p>
+    <p class="muted">Add each of the 11 FIZIKA’27 competitions here. Active competitions appear on the public registration page.</p>
     <form method="post" action="/admin/event">
       <label>Event name
         <input name="event_name" required maxlength="180" placeholder="e.g. Physics Quiz">
       </label>
       <button type="submit">Add event</button>
     </form>
-  </section>
-
-  <section class="panel">
-    <h2>Registration Page Event Settings</h2>
-    <p class="muted">Choose exactly one active event to display on the public registration page. Participants will not choose an event themselves.</p>
-    <form method="post" action="{{ url_for('publish_registration_event') }}">
-      <label>Event shown on registration page
-        <select name="event_id">
-          <option value="">Close public registration</option>
-          {% for e in events %}
-          <option value="{{ e.id }}" {% if published_event and published_event.id == e.id %}selected{% endif %}>{{ e.event_name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <button type="submit">Publish Selected Event</button>
-    </form>
-    <p class="muted">Currently published:
-      <strong>{% if published_event %}{{ published_event.event_name }}{% else %}No event — registration closed{% endif %}</strong>
-    </p>
   </section>
 
   <section class="panel">
@@ -119,17 +100,17 @@
 </div>
 
 <section class="panel">
-  <h2>Event certificate templates</h2>
-  <p class="muted">Upload three separate templates for each event. The registration category automatically selects the matching certificate template. Existing generated PDFs remain unchanged.</p>
+  <h2>Competition certificate templates</h2>
+  <p class="muted">Each competition has three templates. The selected registration category determines which template is used: Participant, Volunteer or Coordinator. Upload one or more templates and save.</p>
   {% for e in events %}
     <div class="panel">
       <div class="topline">
         <div>
           <strong>{{ e.event_name }}</strong>
           <div class="small muted">
-            Participant: {{ 'Uploaded' if e.participant_template_path or e.template_path else 'Not uploaded' }} ·
-            Volunteer: {{ 'Uploaded' if e.volunteer_template_path else 'Not uploaded' }} ·
-            Coordinator: {{ 'Uploaded' if e.coordinator_template_path else 'Not uploaded' }}
+            Participant: {{ 'Uploaded' if e.participant_template_path or e.template_path else 'Required' }} ·
+            Volunteer: {{ 'Uploaded' if e.volunteer_template_path else 'Required' }} ·
+            Coordinator: {{ 'Uploaded' if e.coordinator_template_path else 'Required' }}
           </div>
         </div>
         <form method="post" action="/admin/option/events/{{ e.id }}/toggle">
@@ -137,20 +118,20 @@
         </form>
       </div>
       <form method="post" action="/admin/event/{{ e.id }}/template" enctype="multipart/form-data">
-        <label>Participant certificate template (PDF / PNG / JPG)
+        <label>Participant template (PDF / PNG / JPG)
           <input type="file" name="participant_template" accept=".pdf,.png,.jpg,.jpeg">
         </label>
-        <label>Volunteer certificate template (PDF / PNG / JPG)
+        <label>Volunteer template (PDF / PNG / JPG)
           <input type="file" name="volunteer_template" accept=".pdf,.png,.jpg,.jpeg">
         </label>
-        <label>Coordinator certificate template (PDF / PNG / JPG)
+        <label>Coordinator template (PDF / PNG / JPG)
           <input type="file" name="coordinator_template" accept=".pdf,.png,.jpg,.jpeg">
         </label>
         <button type="submit">Save selected templates</button>
       </form>
     </div>
   {% else %}
-    <p class="muted">No events added yet. Add an event above.</p>
+    <p class="muted">No competitions added yet. Add a competition above.</p>
   {% endfor %}
 </section>
 
