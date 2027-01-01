@@ -132,66 +132,61 @@ def _fit_font_size(text, font_name, starting_size, max_width, minimum=10):
 
 
 def draw_overlay(pdf, reg, settings, width, height):
-    # Fixed layout calibrated to the user's approved sample image.
-    # Coordinates are A4-landscape points measured from the bottom-left.
+    # A4-landscape coordinates, measured from the bottom-left.
     navy = (0.08, 0.17, 0.36)
 
-    # Reprint the title choices so only the selected title is bold.
-    # The white patch covers the pre-printed title text in the background.
-    pdf.setFillColorRGB(1, 1, 1)
-    pdf.rect(121, 262, 145, 39, stroke=0, fill=1)
-    pdf.setFillColorRGB(*navy)
+    # Replace the pre-printed "Mr./Ms." with exactly one selected title.
     selected_title = clean(reg.get("title"))
-    if selected_title not in ("Dr.", "Mr.", "Mrs.", "Ms."):
+    if selected_title not in ("Dr.", "Mr.", "Ms.", "Mrs."):
         selected_title = "Mr."
-    title_parts = ["Dr.", "/", "Mr.", "/", "Ms."]
-    title_x = 124
-    for title_part in title_parts:
-        title_font = "Times-BoldItalic" if title_part == selected_title else "Times-Italic"
-        pdf.setFont(title_font, 28.5)
-        pdf.drawString(title_x, 267, title_part)
-        title_x += pdfmetrics.stringWidth(title_part, title_font, 28.5)
 
-    # Name and designation/class share the first writing line.
+    # White out only the pre-printed title area, then print the selected title.
+    pdf.setFillColorRGB(1, 1, 1)
+    pdf.rect(207, 237, 66, 27, stroke=0, fill=1)
+    pdf.setFillColorRGB(*navy)
+    pdf.setFont("Times-BoldItalic", 25)
+    pdf.drawString(211, 243, selected_title)
+
+    # Candidate name and class/designation: first writing line.
     name = clean(reg.get("full_name"))
     designation = clean(reg.get("designation"))
-    first_line = name if not designation else f"{name}, {designation}"
     name_font = "Times-Italic"
     designation_font = "Times-Roman"
-    name_size = 27
-    designation_size = 27
-    name_width = pdfmetrics.stringWidth(name, name_font, name_size)
+    name_size = 24
+    designation_size = 22
     designation_text = f", {designation}" if designation else ""
+    name_width = pdfmetrics.stringWidth(name, name_font, name_size)
     designation_width = pdfmetrics.stringWidth(designation_text, designation_font, designation_size)
     total_width = name_width + designation_width
-    if total_width > 390:
-        factor = 390 / total_width
+    max_width = 485
+    if total_width > max_width:
+        factor = max_width / total_width
         name_size *= factor
         designation_size *= factor
         name_width = pdfmetrics.stringWidth(name, name_font, name_size)
         designation_width = pdfmetrics.stringWidth(designation_text, designation_font, designation_size)
-    cursor_x = 466 - (name_width + designation_width) / 2
+    cursor_x = 510 - (name_width + designation_width) / 2
+    pdf.setFillColorRGB(*navy)
     pdf.setFont(name_font, name_size)
-    pdf.drawString(cursor_x, 276, name[:120])
+    pdf.drawString(cursor_x, 245, name[:120])
     pdf.setFont(designation_font, designation_size)
-    pdf.drawString(cursor_x + name_width, 276, designation_text[:80])
+    pdf.drawString(cursor_x + name_width, 245, designation_text[:80])
 
-    # College is centered on the second writing line.
+    # College name: second writing line.
     college = clean(reg.get("college"))
     college_font = "Times-Italic"
-    college_size = _fit_font_size(college, college_font, 26, 475, 14)
+    college_size = _fit_font_size(college, college_font, 23, 500, 13)
     pdf.setFont(college_font, college_size)
-    pdf.drawString(128, 239, "of")
-    pdf.drawCentredString(397, 232, college[:180])
+    pdf.drawCentredString(421, 211, college[:180])
 
-    # Selected competition name on the third writing line.
+    # Competition name: third writing line.
     event_name = clean(reg.get("event_name"))
     event_font = "Times-Italic"
-    event_size = _fit_font_size(event_name, event_font, 26, 470, 14)
+    event_size = _fit_font_size(event_name, event_font, 23, 490, 13)
     pdf.setFont(event_font, event_size)
-    pdf.drawCentredString(397, 195, event_name[:180])
+    pdf.drawCentredString(421, 177, event_name[:180])
 
-    # Unique QR verification code in the lower-right corner.
+    # Verification QR: bottom centre, between the two signed authorities.
     certificate_id = reg.get("certificate_id")
     if certificate_id:
         verify_base = PUBLIC_BASE_URL or request_host_base()
@@ -208,10 +203,11 @@ def draw_overlay(pdf, reg, settings, width, height):
         qr_buffer = io.BytesIO()
         qr_image.save(qr_buffer, format="PNG")
         qr_buffer.seek(0)
-        qr_size = 47
-        # Keep the QR code fully inside the lower-right golden frame.
-        pdf.drawImage(ImageReader(qr_buffer), width - qr_size - 35, 25,
-                      width=qr_size, height=qr_size, mask="auto")
+        qr_size = 48
+        pdf.drawImage(
+            ImageReader(qr_buffer), (width - qr_size) / 2, 29,
+            width=qr_size, height=qr_size, mask="auto"
+        )
 
 
 def active_options(table_name, column_name):
