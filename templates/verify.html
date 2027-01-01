@@ -1,3 +1,0 @@
-{% extends "base.html" %}{% block content %}<section class="panel narrow">
-{% if valid %}<div class="verified">VALID CERTIFICATE</div><h1>{{reg.full_name}}</h1><p>{{reg.college}}</p><p>{{reg.category}} · {{reg.event_name}}</p><p class="muted">Certificate ID: {{reg.certificate_id}}</p>
-{% else %}<div class="invalid">Certificate not found or not approved</div>{% endif %}</section>{% endblock %}
