@@ -110,13 +110,16 @@ def make_certificate(reg, settings):
         return result
 
     image = Image.open(io.BytesIO(template_bytes)).convert("RGB")
+    # Match the PDF page aspect ratio to the uploaded artwork exactly.
+    image_width, image_height = image.size
+    page_width = 842.0
+    page_height = page_width * image_height / image_width
     background = io.BytesIO()
     image.save(background, format="PNG")
     background.seek(0)
 
     output = io.BytesIO()
     pdf = canvas.Canvas(output, pagesize=(page_width, page_height), pageCompression=1)
-    # Fill the full A4 landscape page to avoid printer scaling or white margins.
     pdf.drawImage(ImageReader(background), 0, 0,
                   width=page_width, height=page_height, preserveAspectRatio=False)
     draw_overlay(pdf, reg, settings, page_width, page_height)
@@ -132,93 +135,68 @@ def _fit_font_size(text, font_name, starting_size, max_width, minimum=10):
 
 
 def draw_overlay(pdf, reg, settings, width, height):
-    """Overlay registration details on the FIZIKA'27 certificate artwork."""
+    """Print only title+name, college and competition on the supplied artwork.
+
+    Coordinates are proportional to the template canvas, so the same layout
+    works for the three FIZIKA'27 certificate designs without painting white
+    rectangles over the original background.
+    """
     navy = (0.08, 0.17, 0.36)
 
-    # 1) Replace the printed "Mr./Ms." placeholder with only the chosen title.
-    selected_title = clean(reg.get("title")).strip()
-    if selected_title not in ("Dr.", "Mr.", "Ms.", "Mrs."):
-        selected_title = "Mr."
-
-    pdf.saveState()
-    pdf.setFillColorRGB(1, 1, 1)
-    # Covers the complete pre-printed title placeholder, but not the sentence.
-    pdf.rect(205, 237, 91, 30, stroke=0, fill=1)
-    pdf.setFillColorRGB(*navy)
-    pdf.setFont("Times-Bold", 15)
-    pdf.drawString(211, 246, selected_title)
-    pdf.restoreState()
-
-    # 2) Candidate name and class/designation on the FIRST writing line.
+    title = clean(reg.get("title"))
+    if title not in ("Dr.", "Mr.", "Ms.", "Mrs."):
+        title = "Mr."
     name = clean(reg.get("full_name"))
-    designation = clean(reg.get("designation"))
-    name_font = "Times-Italic"
-    designation_font = "Times-Roman"
-    combined = name + (f", {designation}" if designation else "")
-    # The first blank line spans approximately x=288..705 points.
-    max_width = 405
-    font_size = _fit_font_size(combined, name_font, 19, max_width, 11)
-    name_width = pdfmetrics.stringWidth(name, name_font, font_size)
-    designation_text = f", {designation}" if designation else ""
-    designation_width = pdfmetrics.stringWidth(
-        designation_text, designation_font, font_size
-    )
-    total_width = name_width + designation_width
-    left_x = 496 - total_width / 2
-
-    pdf.saveState()
-    pdf.setFillColorRGB(*navy)
-    pdf.setFont(name_font, font_size)
-    pdf.drawString(left_x, 245, name[:120])
-    if designation_text:
-        pdf.setFont(designation_font, font_size)
-        pdf.drawString(left_x + name_width, 245, designation_text[:100])
-    pdf.restoreState()
-
-    # 3) College name centred ONLY over the SECOND writing line.
+    name_text = " ".join(x for x in (title, name) if x)
     college = clean(reg.get("college"))
-    college_font = "Times-Italic"
-    college_size = _fit_font_size(college, college_font, 18, 345, 11)
-    pdf.saveState()
-    pdf.setFillColorRGB(*navy)
-    pdf.setFont(college_font, college_size)
-    pdf.drawCentredString(258, 220, college[:180])
-    pdf.restoreState()
-
-    # 4) Competition name centred ONLY over the THIRD writing line.
     competition = clean(reg.get("event_name"))
-    competition_font = "Times-Italic"
-    competition_size = _fit_font_size(competition, competition_font, 18, 290, 10)
+
+    # Template line centres and printable widths, expressed as fractions of
+    # the 2000 x 1414 artwork. The templates share this common layout.
+    name_cx, name_y, name_w = 0.583, 0.596, 0.585
+    college_cx, college_y, college_w = 0.360, 0.645, 0.520
+    competition_cx, competition_y, competition_w = 0.345, 0.694, 0.285
+
+    def point(x_fraction, y_fraction):
+        return x_fraction * width, height - (y_fraction * height)
+
     pdf.saveState()
     pdf.setFillColorRGB(*navy)
-    pdf.setFont(competition_font, competition_size)
-    pdf.drawCentredString(235, 186, competition[:180])
+
+    # Title and name are one continuous string; no separate title patch.
+    x, y = point(name_cx, name_y)
+    size = _fit_font_size(name_text, "Times-Bold", 16, width * name_w, 10)
+    pdf.setFont("Times-Bold", size)
+    pdf.drawCentredString(x, y, name_text[:160])
+
+    x, y = point(college_cx, college_y)
+    size = _fit_font_size(college, "Times-Italic", 15, width * college_w, 9)
+    pdf.setFont("Times-Italic", size)
+    pdf.drawCentredString(x, y, college[:180])
+
+    x, y = point(competition_cx, competition_y)
+    size = _fit_font_size(competition, "Times-Italic", 15, width * competition_w, 8)
+    pdf.setFont("Times-Italic", size)
+    pdf.drawCentredString(x, y, competition[:180])
     pdf.restoreState()
 
-    # 5) Verification QR at the bottom centre, between the two authorities.
+    # Keep the existing verification QR at the bottom centre.
     certificate_id = reg.get("certificate_id")
     if certificate_id:
         verify_base = PUBLIC_BASE_URL or request_host_base()
         verify_url = f"{verify_base}/verify/{certificate_id}"
-        qr = qrcode.QRCode(
-            version=None,
+        qr = qrcode.QRCode(version=None,
             error_correction=qrcode.constants.ERROR_CORRECT_M,
-            box_size=5,
-            border=2,
-        )
+            box_size=5, border=2)
         qr.add_data(verify_url)
         qr.make(fit=True)
-        qr_image = qr.make_image(
-            fill_color="black", back_color="white"
-        ).convert("RGB")
+        qr_image = qr.make_image(fill_color="black", back_color="white").convert("RGB")
         qr_buffer = io.BytesIO()
         qr_image.save(qr_buffer, format="PNG")
         qr_buffer.seek(0)
         qr_size = 43
-        pdf.drawImage(
-            ImageReader(qr_buffer), (width - qr_size) / 2, 31,
-            width=qr_size, height=qr_size, mask="auto"
-        )
+        pdf.drawImage(ImageReader(qr_buffer), (width - qr_size) / 2, 31,
+                      width=qr_size, height=qr_size, mask="auto")
 
 
 def active_options(table_name, column_name):
