@@ -222,65 +222,78 @@ def index():
 def register():
     colleges = active_options("colleges", "college_name")
     designations = active_options("designations", "designation_name")
-    events = active_options("events", "event_name")
+
+    # Exactly one event is published for public registration at a time.
+    published_rows = (supabase.table("events").select("*")
+                      .eq("active", True)
+                      .eq("registration_visible", True)
+                      .limit(1).execute().data or [])
+    event = published_rows[0] if published_rows else None
 
     if request.method == "POST":
+        if not event:
+            flash("Registration is currently closed. Please check again later.", "error")
+            return redirect(url_for("register"))
+
         full_name = clean(request.form.get("full_name"))
         email = clean(request.form.get("email")).lower()
         college = clean(request.form.get("college"))
         designation = clean(request.form.get("designation"))
         title = clean(request.form.get("title"))
-        category = clean(request.form.get("category")) or "Participant"
+        category = clean(request.form.get("category"))
         certificate_type = clean(request.form.get("certificate_type")) or "Participation"
-        selected_ids = request.form.getlist("event_ids")
 
-        if not full_name or not email or not selected_ids:
-            flash("Name, email and at least one event are required.", "error")
+        if not full_name or not email or not college or not category:
+            flash("Please complete all required fields.", "error")
             return render_template("register.html", colleges=colleges,
-                                   designations=designations, events=events)
+                                   designations=designations, event=event)
 
-        # Validate dropdown values against active admin-managed records.
+        if category not in ("Participant", "Volunteer", "Coordinator"):
+            flash("Please select a valid registration category.", "error")
+            return render_template("register.html", colleges=colleges,
+                                   designations=designations, event=event)
+
         valid_colleges = {str(x["college_name"]) for x in colleges}
         valid_designations = {str(x["designation_name"]) for x in designations}
-        valid_events = {str(x["id"]): x for x in events}
-
         if college not in valid_colleges:
             flash("Please select a valid college from the list.", "error")
             return render_template("register.html", colleges=colleges,
-                                   designations=designations, events=events)
+                                   designations=designations, event=event)
         if designation and designation not in valid_designations:
-            flash("Please select a valid designation/class.", "error")
+            flash("Please select a valid class/designation.", "error")
             return render_template("register.html", colleges=colleges,
-                                   designations=designations, events=events)
+                                   designations=designations, event=event)
 
-        added = 0
-        for event_id in dict.fromkeys(selected_ids):
-            event = valid_events.get(str(event_id))
-            if not event:
-                continue
-            row = {
-                "full_name": full_name,
-                "email": email,
-                "title": title,
-                "college": college,
-                "designation": designation,
-                "category": category,
-                "certificate_type": certificate_type,
-                "event_id": event["id"],
-                "event_name": event["event_name"],
-                "status": "PENDING",
-                "download_token": secrets.token_urlsafe(24),
-            }
-            supabase.table("registrations").insert(row).execute()
-            added += 1
+        # Volunteer eligibility is restricted to B.Sc.; Coordinator to M.Sc.
+        degree_text = designation.lower()
+        if category == "Volunteer" and "b.sc" not in degree_text:
+            flash("Volunteer registration is only for B.Sc. students. Select your B.Sc. class.", "error")
+            return render_template("register.html", colleges=colleges,
+                                   designations=designations, event=event)
+        if category == "Coordinator" and "m.sc" not in degree_text:
+            flash("Coordinator registration is only for M.Sc. students. Select your M.Sc. class.", "error")
+            return render_template("register.html", colleges=colleges,
+                                   designations=designations, event=event)
 
-        if added:
-            flash(f"Registration submitted for {added} event(s). Each event will receive a separate certificate after approval.", "success")
-            return redirect(url_for("find_certificate"))
-        flash("Select at least one valid event.", "error")
+        row = {
+            "full_name": full_name,
+            "email": email,
+            "title": title,
+            "college": college,
+            "designation": designation,
+            "category": category,
+            "certificate_type": certificate_type,
+            "event_id": event["id"],
+            "event_name": event["event_name"],
+            "status": "PENDING",
+            "download_token": secrets.token_urlsafe(24),
+        }
+        supabase.table("registrations").insert(row).execute()
+        flash(f"Your registration for {event['event_name']} has been submitted successfully.", "success")
+        return redirect(url_for("find_certificate"))
 
     return render_template("register.html", colleges=colleges,
-                           designations=designations, events=events)
+                           designations=designations, event=event)
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -314,6 +327,8 @@ def dashboard():
     return render_template(
         "admin.html", rows=rows, counts=counts, settings=get_template(),
         events=active_options("events", "event_name"),
+        published_event=next((e for e in active_options("events", "event_name")
+                              if e.get("registration_visible")), None),
         colleges=active_options("colleges", "college_name"),
         designations=active_options("designations", "designation_name")
     )
@@ -398,40 +413,6 @@ def update_status(record_id):
     return redirect(url_for("dashboard"))
 
 
-@app.route("/admin/delete/<int:record_id>", methods=["POST"])
-@admin_required
-def delete_registration(record_id):
-    # Fetch only the registration being deleted so its generated PDF can be cleaned up.
-    result = (supabase.table("registrations")
-              .select("id,full_name,event_name,certificate_path")
-              .eq("id", record_id).limit(1).execute())
-    if not result.data:
-        flash("Registration not found. It may already have been deleted.", "error")
-        return redirect(url_for("dashboard"))
-
-    reg = result.data[0]
-
-    # Delete the database row first. The certificate is no longer discoverable
-    # through Find Certificate or QR verification after this succeeds.
-    supabase.table("registrations").delete().eq("id", record_id).execute()
-
-    storage_warning = False
-    certificate_path = reg.get("certificate_path")
-    if certificate_path:
-        try:
-            supabase.storage.from_(BUCKET).remove([certificate_path])
-        except Exception as exc:
-            storage_warning = True
-            print(f"Could not remove certificate file {certificate_path}: {exc}")
-
-    if storage_warning:
-        flash("Registration deleted, but its stored PDF could not be removed. Please check Supabase Storage.", "warning")
-    else:
-        flash("Registration deleted. Any certificate email already sent cannot be recalled.", "success")
-
-    return redirect(url_for("dashboard"))
-
-
 @app.route("/admin/event", methods=["POST"])
 @admin_required
 def add_event():
@@ -440,10 +421,32 @@ def add_event():
         flash("Enter an event name.", "error")
     else:
         try:
-            supabase.table("events").insert({"event_name": name, "active": True}).execute()
+            supabase.table("events").insert({"event_name": name, "active": True, "registration_visible": False}).execute()
             flash("Event added. Upload its template next.", "success")
         except Exception as exc:
             flash(f"Could not add event: {exc}", "error")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/admin/registration-event", methods=["POST"])
+@admin_required
+def publish_registration_event():
+    event_id = clean(request.form.get("event_id"))
+    if not event_id:
+        # Clear publication to close public registration.
+        supabase.table("events").update({"registration_visible": False}).eq("registration_visible", True).execute()
+        flash("Public registration has been closed.", "success")
+        return redirect(url_for("dashboard"))
+
+    event = get_event(event_id) if event_id.isdigit() else None
+    if not event or not event.get("active"):
+        flash("Select an active event.", "error")
+        return redirect(url_for("dashboard"))
+
+    # Clear previous selection, then publish only the selected active event.
+    supabase.table("events").update({"registration_visible": False}).eq("registration_visible", True).execute()
+    supabase.table("events").update({"registration_visible": True}).eq("id", event["id"]).execute()
+    flash(f"{event['event_name']} is now the only event shown on the public registration page.", "success")
     return redirect(url_for("dashboard"))
 
 
